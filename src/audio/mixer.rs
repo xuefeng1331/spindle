@@ -41,6 +41,8 @@ pub struct Shared {
     pub worst_callback_us: AtomicU32,
     /// The last track ended with nothing after it.
     pub ended: AtomicBool,
+    /// The playing track's length (it can shrink when decoding finds the real end).
+    pub duration_bits: AtomicU64,
 }
 
 impl Shared {
@@ -49,6 +51,9 @@ impl Shared {
     }
     pub fn rate(&self) -> f64 {
         f64::from_bits(self.rate_bits.load(Relaxed))
+    }
+    pub fn duration_secs(&self) -> f64 {
+        f64::from_bits(self.duration_bits.load(Relaxed))
     }
 }
 
@@ -112,6 +117,10 @@ impl Mixer {
             crackle: Crackle::new(device_rate, 0x5eed),
             level: 0.0,
         }
+    }
+
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     fn track(&self, buf: Arc<TrackBuffer>, serial: u64, gain_db: f32) -> Track {
@@ -205,6 +214,8 @@ impl Mixer {
         let s = &self.shared;
         s.pos_bits.store(self.cur.as_ref().map_or(0.0, |t| self.playhead.pos / t.src_rate).to_bits(), Relaxed);
         s.rate_bits.store(self.motion.rate.to_bits(), Relaxed);
+        let duration = self.cur.as_ref().map_or(0.0, |t| t.buf.info().total_frames as f64 / t.src_rate);
+        s.duration_bits.store(duration.to_bits(), Relaxed);
         s.playing.store(self.playing, Relaxed);
     }
 

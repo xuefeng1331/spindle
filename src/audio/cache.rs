@@ -55,8 +55,9 @@ impl TrackBuffer {
         }
     }
 
-    pub fn evict_outside(&self, keep: Range<usize>) {
-        self.resident.lock().unwrap().retain(|&b| keep.contains(&b) || self.blocks[b].swap(None).is_some() && false);
+    /// Drops every block outside all of `keep`.
+    pub fn evict_outside(&self, keep: &[Range<usize>]) {
+        self.resident.lock().unwrap().retain(|&b| keep.iter().any(|r| r.contains(&b)) || self.blocks[b].swap(None).is_some() && false);
     }
 
     pub fn resident(&self) -> usize {
@@ -82,10 +83,12 @@ impl TrackBuffer {
 }
 
 /// The decode thread's policy: blocks `centre-8 ..= centre+32` resident when playing forward (`dir >= 0`), and
-/// `centre-32 ..= centre+8` backward; everything beyond ±64 blocks of `centre` evicted. The centre block comes
-/// first, then each side in ascending order so the decoder mostly reads straight on.
+/// `centre-32 ..= centre+8` backward; everything beyond ±64 blocks of both `centre` and the playhead (`want`)
+/// evicted, so a seek decoding far away never takes blocks from under the playhead before it jumps. The centre
+/// block comes first, then each side in ascending order so the decoder mostly reads straight on.
 pub fn fill(src: &mut dyn FrameSource, buf: &TrackBuffer, centre: usize, dir: i8) {
-    buf.evict_outside(centre.saturating_sub(KEEP)..centre + KEEP + 1);
+    let near = |b: usize| b.saturating_sub(KEEP)..b + KEEP + 1;
+    buf.evict_outside(&[near(centre), near(buf.want())]);
     let blocks = (buf.info().total_frames.div_ceil(BLOCK_FRAMES as u64) as usize).min(buf.blocks.len());
     if centre >= blocks {
         return;
@@ -145,11 +148,26 @@ mod tests {
         let buf = TrackBuffer::new(src.info());
         for (centre, dir) in [(0, 1), (20_000, 1), (5, 1), (20_000, -1)] {
             fill(&mut src, &buf, centre, dir);
-            assert!(buf.resident() <= 2 * 64 + 1, "{} resident at {centre}", buf.resident());
+            buf.set_want(centre); // the playhead got there
+            // around the fill's centre, and around where the playhead still is until it moves
+            assert!(buf.resident() <= 2 * (2 * 64 + 1), "{} resident at {centre}", buf.resident());
             assert!(buf.get(centre).is_some(), "centre {centre} missing");
         }
         // reading backwards fills further behind
         assert!(buf.get(20_000 - 32).is_some());
+    }
+
+    #[test]
+    fn fill_keeps_the_playing_region_until_the_playhead_moves() {
+        let mut src = Sine { frames: 45 * 60 * 44_100, eof_block: usize::MAX };
+        let buf = TrackBuffer::new(src.info());
+        fill(&mut src, &buf, 0, 1);
+        // a seek far away: decoded there, but the playhead is still reading around block 0
+        fill(&mut src, &buf, 20_000, 1);
+        assert!(buf.get(0).is_some() && buf.get(20_000).is_some());
+        buf.set_want(20_000);
+        fill(&mut src, &buf, 20_000, 1);
+        assert!(buf.get(0).is_none() && buf.resident() <= 2 * 64 + 1);
     }
 
     #[test]

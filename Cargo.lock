@@ -4078,6 +4078,7 @@ dependencies = [
  "ebur128",
  "iced",
  "image",
+ "libc",
  "lofty",
  "mpris-server",
  "rayon",
