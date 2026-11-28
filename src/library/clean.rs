@@ -57,8 +57,14 @@ pub fn clean_name(file_stem: &str, tag_title: Option<&str>, tag_artist: Option<&
             } else {
                 youtube
             };
-            let artist = if artist_first { parts.remove(0) } else { parts.pop().unwrap() };
-            (parts.join(" - "), Some(artist))
+            // curated tags: an artist tag naming neither side wins, and the tag title stays whole
+            let trusted = tag_title.is_some() && tag_artist.is_some() && !repeated && !matches(&parts[0]) && !matches(&parts[n - 1]);
+            if trusted {
+                (parts.join(" - "), tag_artist)
+            } else {
+                let artist = if artist_first { parts.remove(0) } else { parts.pop().unwrap() };
+                (parts.join(" - "), Some(artist))
+            }
         }
     };
     CleanName { title, artist }
@@ -230,7 +236,7 @@ mod tests {
             (("BIGBANG - HARU HARU(하루하루) M⧸V-MzCbEdtNbJ0", None, None), ("HARU HARU(하루하루)", Some("BIGBANG"))),
             (("Dept- Van Gogh (Feat. Ashley Alisha) Official lyrics video-_EvjyXDGM5w", None, None), ("Van Gogh (Feat. Ashley Alisha)", Some("Dept"))),
             (("Lovey-Dovey (Lovey-Dovey) - T-Ara", Some("Lovey-Dovey (Lovey-Dovey)"), Some("T-Ara")), ("Lovey-Dovey (Lovey-Dovey)", Some("T-Ara"))),
-            (("Đảo không người (無人之島) - 任然", Some("Đảo không người (無人之島) - 任然"), Some("jasming")), ("Đảo không người (無人之島)", Some("任然"))),
+            (("Đảo không người (無人之島) - 任然", Some("Đảo không người (無人之島) - 任然"), None), ("Đảo không người (無人之島)", Some("任然"))),
             (("24H  OFFICIAL MUSIC VIDEO   LYLY ft MAGAZINE - LyLy Official", Some("24H | OFFICIAL MUSIC VIDEO |  LYLY ft MAGAZINE"), Some("LyLy Official")), ("24H | LYLY ft MAGAZINE", Some("LyLy"))),
             (("Không đáng (不值得) - Mộng Phi Thuyền (梦飞船) - (DJ尤宏)", None, None), ("Không đáng (不值得)", Some("Mộng Phi Thuyền (梦飞船)"))),
             (("999 Doa Hong Remix", None, None), ("999 Doa Hong Remix", None)),
@@ -239,14 +245,19 @@ mod tests {
              ("내 마음이 들리나요 Can You Hear My Heart (Feat. 이하이 LEE HI)", Some("[달의 연인 - 보보경심 려 OST Part 6] 에픽하이 (EPIK HIGH)"))),
             (("3107-2 ｜ DuongG x NÂU x W⧸N ｜ OFFICIAL MV-AUz0JNWLt30", None, None), ("3107-2 | DuongG x NÂU x W/N", None)),
             // junk in brackets and in | sections goes, brackets included
-            (("2. Da Key - GUrbane (Official Audio) - All Black Records", Some("2. Da Key - GUrbane (Official Audio)"), Some("All Black Records")), ("2. Da Key", Some("GUrbane"))),
+            (("2. Da Key - GUrbane (Official Audio) - All Black Records", Some("2. Da Key - GUrbane (Official Audio)"), None), ("2. Da Key", Some("GUrbane"))),
             (("keshi - LIMBO (Visualizer) - KeshiVEVO", Some("keshi - LIMBO (Visualizer)"), Some("KeshiVEVO")), ("LIMBO", Some("keshi"))),
             (("VCT - VẾT MƯA  OFFICIAL - VCT", Some("VCT - VẾT MƯA | OFFICIAL"), Some("VCT")), ("VẾT MƯA", Some("VCT"))),
-            (("Tìm Một Người Như Thế - Trungg I.U _ OFFICIAL - Chang", Some("Tìm Một Người Như Thế - Trungg I.U / OFFICIAL"), Some("Chang")), ("Tìm Một Người Như Thế", Some("Trungg I.U"))),
-            (("Phu Quang - Chau Tham (浮光 - 周深)", Some("[Pinyin + Vietsub] Phù Quang - Châu Thâm (浮光 - 周深)"), Some("Yuling_玲")), ("Phù Quang", Some("Châu Thâm (浮光 - 周深)"))),
+            (("Tìm Một Người Như Thế - Trungg I.U _ OFFICIAL - Chang", Some("Tìm Một Người Như Thế - Trungg I.U / OFFICIAL"), None), ("Tìm Một Người Như Thế", Some("Trungg I.U"))),
+            (("Phu Quang - Chau Tham (浮光 - 周深)", Some("[Pinyin + Vietsub] Phù Quang - Châu Thâm (浮光 - 周深)"), None), ("Phù Quang", Some("Châu Thâm (浮光 - 周深)"))),
             (("TƯƠNG TƯ  CLOW X FLEPY (ft. DARKC)  Official Video - Clow (1080p, h264) (1)", None, None), ("TƯƠNG TƯ CLOW X FLEPY (ft. DARKC)", Some("Clow"))),
             // the tag artist is one of several names on a side
             (("Dab, Chilythoi - overtired - Dab", Some("Dab, Chilythoi - overtired"), Some("Dab")), ("overtired", Some("Dab, Chilythoi"))),
+            // a tag artist that names neither side is trusted, and the tag title stays whole
+            (("NST-2K26-LÀ TẠI AN SAI VOL 12-TRƯỜNG AN X THÁI LONG - Trường An", Some("NST 2K26 - LÀ TẠI AN SAI VOL 12"), Some("Trường An, Thái Long")),
+             ("NST 2K26 - LÀ TẠI AN SAI VOL 12", Some("Trường An, Thái Long"))),
+            (("NST 2K26 - KY NIEM GIAM CAM CHUNG TA - Gia Pon ( 炮 )", Some("NST 2K26 - KỶ NIỆM GIAM CẦM CHÚNG TA (FULL STYLE HL V3)"), Some("Gia Pon (炮)")),
+             ("NST 2K26 - KỶ NIỆM GIAM CẦM CHÚNG TA (FULL STYLE HL V3)", Some("Gia Pon (炮)"))),
             // "Artist - Title - Artist": the uploader repeated at the end
             (("WIMY - pages (Official Video) - WIMY (1080p, h264)", None, None), ("pages", Some("WIMY"))),
         ];
