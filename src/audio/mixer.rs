@@ -263,6 +263,11 @@ impl Mixer {
             }
         }
         chunk[done * 2..].fill(0.0);
+        if done == 0 {
+            // still (or nothing loaded): silence needs no ramp, and the visualizer is hidden
+            self.level = target;
+            return;
+        }
         let from = self.level;
         for (i, f) in chunk.chunks_exact_mut(2).enumerate() {
             let g = from + (target - from) * (i + 1) as f32 / frames as f32;
@@ -494,6 +499,23 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 8192, "full ring, the rest dropped");
+    }
+
+    #[test]
+    fn still_record_is_cheap_silence() {
+        // once stopped, the callback writes silence without feeding the visualizer zeros
+        let mut r = rig();
+        r.load("sine440_2s.mp3", 1, 0.0);
+        r.run(0.3);
+        r.send(MixerMsg::Pause);
+        r.run(1.0);
+        let mut out = vec![1.0; 1024];
+        r.mixer.render(&mut out);
+        assert!(out.iter().all(|&x| x == 0.0));
+        assert!(r.vis.pop().is_err(), "no samples while still");
+        r.send(MixerMsg::Tick); // a click still sounds on a stopped record
+        r.mixer.render(&mut out);
+        assert!(peak(&out) > 0.1);
     }
 
     #[test]
