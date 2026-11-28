@@ -477,22 +477,22 @@ mod tests {
         assert!(until(1.0, || e.snapshot().pos_secs > 0.9));
     }
 
-    /// A `secs`-long 8 kHz mono 8-bit WAV of a 200 Hz tone: long enough to pass the 64-block cache window (32 s).
-    fn long_wav(secs: u32) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("spindle-engine-{secs}s.wav"));
-        let n = 8000 * secs;
+    /// A `secs`-long mono 8-bit WAV of a 200 Hz tone at `rate`; at 8 kHz, 40 s passes the 64-block window.
+    fn long_wav(secs: u32, rate: u32) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("spindle-engine-{secs}s-{rate}.wav"));
+        let n = rate * secs;
         let mut w = Vec::with_capacity(44 + n as usize);
         w.extend(b"RIFF");
         w.extend((36 + n).to_le_bytes());
         w.extend(b"WAVEfmt ");
         w.extend(16u32.to_le_bytes());
         w.extend([1, 0, 1, 0]); // PCM, mono
-        w.extend(8000u32.to_le_bytes());
-        w.extend(8000u32.to_le_bytes());
+        w.extend(rate.to_le_bytes());
+        w.extend(rate.to_le_bytes());
         w.extend([1, 0, 8, 0]); // 1 byte per frame, 8 bits
         w.extend(b"data");
         w.extend(n.to_le_bytes());
-        w.extend((0..n).map(|i| (128.0 + 60.0 * (i as f32 * 200.0 / 8000.0 * std::f32::consts::TAU).sin()) as u8));
+        w.extend((0..n).map(|i| (128.0 + 60.0 * (i as f32 * 200.0 / rate as f32 * std::f32::consts::TAU).sin()) as u8));
         std::fs::write(&path, w).unwrap();
         path
     }
@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn far_seek_and_far_start_do_not_starve() {
         let (e, ..) = engine();
-        let path = long_wav(40);
+        let path = long_wav(40, 8000);
         e.send(Command::Fx { vinyl: false, crackle: false, clicks: false });
         // resuming far into a song, then jumping back across the cache window
         e.send(Command::Load { path: path.clone(), start_secs: 36.0, gain_db: 0.0, play: true });
@@ -510,6 +510,25 @@ mod tests {
         e.send(Command::Seek(35.0));
         assert!(until(1.0, || e.snapshot().pos_secs > 35.05));
         assert_eq!(e.snapshot().starved_frames, 0);
+    }
+
+    #[test]
+    fn fast_backward_scrub_does_not_starve() {
+        let (e, ..) = engine();
+        e.send(Command::Fx { vinyl: true, crackle: false, clicks: false });
+        e.send(Command::Load { path: long_wav(40, 44_100), start_secs: 30.0, gain_db: 0.0, play: true });
+        assert!(until(1.0, || e.snapshot().pos_secs > 30.2));
+        // the hand drags the record back at 8x for two seconds, then lets go
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(2) {
+            e.send(Command::Grab(30.2 - 8.0 * start.elapsed().as_secs_f64()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        e.send(Command::Release { velocity: 0.0, resume: true });
+        assert!(until(3.0, || e.snapshot().rate == 1.0)); // coasting 0 → 1 settles in ~2.3 s (τ 0.5)
+        let s = e.snapshot();
+        assert!(s.pos_secs < 20.0, "moved back: {s:?}"); // 16 s back, then ~2 s of coasting up to speed
+        assert_eq!(s.starved_frames, 0, "{s:?}");
     }
 
     #[test]
