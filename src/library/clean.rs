@@ -67,7 +67,19 @@ pub fn clean_name(file_stem: &str, tag_title: Option<&str>, tag_artist: Option<&
             }
         }
     };
-    CleanName { title, artist }
+    CleanName { title: unquote(title), artist }
+}
+
+/// "'Song'" → "Song" when one pair of quotes wraps the whole title ("'Say' 'Hi'" stays).
+fn unquote(t: String) -> String {
+    for (open, close) in [('\'', '\''), ('"', '"'), ('‘', '’'), ('“', '”')] {
+        if let Some(inner) = t.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+            if !inner.is_empty() && !inner.contains(close) {
+                return inner.trim().to_string();
+            }
+        }
+    }
+    t
 }
 
 /// "LyLy Official" → "LyLy", "Foo - Topic" → "Foo", "KeshiVEVO" → "Keshi".
@@ -258,6 +270,9 @@ mod tests {
              ("NST 2K26 - LÀ TẠI AN SAI VOL 12", Some("Trường An, Thái Long"))),
             (("NST 2K26 - KY NIEM GIAM CAM CHUNG TA - Gia Pon ( 炮 )", Some("NST 2K26 - KỶ NIỆM GIAM CẦM CHÚNG TA (FULL STYLE HL V3)"), Some("Gia Pon (炮)")),
              ("NST 2K26 - KỶ NIỆM GIAM CẦM CHÚNG TA (FULL STYLE HL V3)", Some("Gia Pon (炮)"))),
+            // quotes wrapping the whole title go; quotes inside it stay
+            (("LEE HI - '누구 없소 (NO ONE) (Feat. B.I of iKON)' M⧸V-GQqyCeKf8rw", None, None), ("누구 없소 (NO ONE) (Feat. B.I of iKON)", Some("LEE HI"))),
+            (("'Say' 'Hi'", None, None), ("'Say' 'Hi'", None)),
             // "Artist - Title - Artist": the uploader repeated at the end
             (("WIMY - pages (Official Video) - WIMY (1080p, h264)", None, None), ("pages", Some("WIMY"))),
         ];
