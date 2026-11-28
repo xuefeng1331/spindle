@@ -1,3 +1,300 @@
 //! The music library: scanning, display names, search.
+pub mod cache;
 pub mod clean;
 pub mod search;
+
+use clean::clean_name;
+use lofty::prelude::*;
+use rayon::prelude::*;
+use search::SearchIndex;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+const AUDIO: [&str; 5] = ["mp3", "flac", "ogg", "m4a", "wav"];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub path: PathBuf,
+    /// Index into `Library::folders`.
+    pub folder: usize,
+    pub title: String,
+    pub artist: Option<String>,
+    /// 0.0 when the file couldn't be read.
+    pub duration_secs: f64,
+    pub cover_key: Option<String>,
+    pub loudness: Option<Loudness>,
+    /// Modification time in nanoseconds since the epoch; with `size`, tells whether a rescan can reuse this entry.
+    pub mtime: i64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Loudness {
+    pub integrated_lufs: f32,
+    pub true_peak_dbtp: f32,
+}
+
+/// A directory that directly holds audio files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub name: String,
+    pub path: PathBuf,
+    /// Indices into `Library::tracks`, in natural filename order.
+    pub tracks: Vec<usize>,
+}
+
+pub struct Library {
+    pub root: PathBuf,
+    pub tracks: Vec<Track>,
+    pub folders: Vec<Folder>,
+    pub search: SearchIndex,
+}
+
+impl Library {
+    /// Builds the search index; callers guarantee every `track.folder` is a valid folder index.
+    pub fn new(root: PathBuf, tracks: Vec<Track>, folders: Vec<Folder>) -> Library {
+        let search = SearchIndex::new(tracks.iter().map(|t| (t.title.as_str(), t.artist.as_deref(), folders[t.folder].name.as_str())));
+        Library { root, tracks, folders, search }
+    }
+}
+
+/// Finds every audio file under `root`. Entries of `previous` whose path, mtime and size still match are reused
+/// (keeping their loudness and cover); the rest have their tags read in parallel. A missing root gives an empty library.
+pub fn scan(root: &Path, previous: Option<&Library>) -> Library {
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    let mut by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for f in files {
+        by_dir.entry(f.parent().unwrap_or(root).to_path_buf()).or_default().push(f);
+    }
+    let mut dirs: Vec<(String, PathBuf, Vec<PathBuf>)> = by_dir
+        .into_iter()
+        .map(|(dir, mut files)| {
+            files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
+            (file_name(&dir), dir, files)
+        })
+        .collect();
+    dirs.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let prev: HashMap<&Path, &Track> = previous.map(|l| l.tracks.iter().map(|t| (t.path.as_path(), t)).collect()).unwrap_or_default();
+    let jobs: Vec<(usize, &PathBuf)> = dirs.iter().enumerate().flat_map(|(i, d)| d.2.iter().map(move |f| (i, f))).collect();
+    let tracks: Vec<Track> = jobs.par_iter().map(|&(folder, path)| read_track(path, folder, &prev)).collect();
+
+    let mut next = 0;
+    let folders = dirs
+        .into_iter()
+        .map(|(name, path, files)| {
+            let tracks = (next..next + files.len()).collect();
+            next += files.len();
+            Folder { name, path, tracks }
+        })
+        .collect();
+    Library::new(root.to_path_buf(), tracks, folders)
+}
+
+/// Collects audio files. Skips dot-directories and never follows a symlink to a directory (so loops end).
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let (path, Ok(kind)) = (e.path(), e.file_type()) else { continue };
+        if kind.is_dir() {
+            if !e.file_name().to_string_lossy().starts_with('.') {
+                walk(&path, out);
+            }
+        } else if (kind.is_file() || (kind.is_symlink() && path.is_file())) && is_audio(&path) {
+            out.push(path);
+        }
+    }
+}
+
+fn is_audio(path: &Path) -> bool {
+    path.extension().is_some_and(|x| AUDIO.contains(&x.to_string_lossy().to_lowercase().as_str()))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>) -> Track {
+    let (mtime, size) = std::fs::metadata(path).map(|m| (m.mtime() * 1_000_000_000 + m.mtime_nsec(), m.len())).unwrap_or((0, 0));
+    if let Some(p) = prev.get(path).filter(|p| p.mtime == mtime && p.size == size) {
+        return Track { folder, ..(*p).clone() };
+    }
+    // An unreadable or broken file stays in the list with its cleaned filename and no duration.
+    let (tag_title, tag_artist, duration_secs) = match lofty::read_from_path(path) {
+        Ok(file) => {
+            let tag = file.primary_tag().or_else(|| file.first_tag());
+            let text = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| tag.and_then(f).map(|s| s.into_owned());
+            (text(|t| t.title()), text(|t| t.artist()), file.properties().duration().as_secs_f64())
+        }
+        Err(_) => (None, None, 0.0),
+    };
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = clean_name(&stem, tag_title.as_deref(), tag_artist.as_deref());
+    Track { path: path.to_path_buf(), folder, title: name.title, artist: name.artist, duration_secs, cover_key: None, loudness: None, mtime, size }
+}
+
+/// Case-insensitive order where digit runs compare as numbers: "Track 2" < "track 10".
+fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let num = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = it.next_if(char::is_ascii_digit) {
+                        s.push(c);
+                    }
+                    s
+                };
+                let (na, nb) = (num(&mut a), num(&mut b));
+                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let ord = x.to_lowercase().cmp(y.to_lowercase());
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Paths;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("spindle-scan-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn put(root: &Path, rel: &str, fixture_name: &str) {
+        let to = root.join(rel);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(fixture(fixture_name), to).unwrap();
+    }
+
+    fn by_name<'a>(lib: &'a Library, file: &str) -> Option<&'a Track> {
+        lib.tracks.iter().find(|t| t.path.file_name().unwrap() == file)
+    }
+
+    fn file_names(lib: &Library) -> Vec<&str> {
+        lib.tracks.iter().map(|t| t.path.file_name().unwrap().to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn scan_fixtures() {
+        let root = tmp("fixtures");
+        put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
+        put(&root, "a/cover.mp3", "cover.mp3");
+        put(&root, "b/tagless.wav", "tagless.wav");
+        let lib = scan(&root, None);
+        let names: Vec<&str> = lib.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        let sine = by_name(&lib, "sine440_2s.mp3").unwrap();
+        assert_eq!((sine.title.as_str(), sine.artist.as_deref()), ("Sine A", Some("Test")));
+        assert!((sine.duration_secs - 2.0).abs() < 0.05, "duration {}", sine.duration_secs);
+        let wav = by_name(&lib, "tagless.wav").unwrap();
+        assert_eq!((wav.title.as_str(), wav.artist.as_deref()), ("tagless", None));
+        assert!((wav.duration_secs - 0.5).abs() < 0.05, "duration {}", wav.duration_secs);
+        for (i, f) in lib.folders.iter().enumerate() {
+            assert!(f.tracks.iter().all(|&t| lib.tracks[t].folder == i), "folder {} lists a stranger", f.name);
+        }
+        assert_eq!(lib.folders.iter().map(|f| f.tracks.len()).sum::<usize>(), lib.tracks.len());
+        assert_eq!(lib.search.search("tagless b").len(), 1);
+    }
+
+    #[test]
+    fn tracks_in_natural_order() {
+        let root = tmp("natural");
+        for f in ["Track 10.wav", "track 2.wav", "Track 1.wav"] {
+            put(&root, &format!("x/{f}"), "tagless.wav");
+        }
+        let lib = scan(&root, None);
+        assert_eq!(file_names(&lib), ["Track 1.wav", "track 2.wav", "Track 10.wav"]);
+    }
+
+    #[test]
+    fn scan_reuses_unchanged() {
+        let root = tmp("reuse");
+        put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
+        put(&root, "a/part_a.mp3", "part_a.mp3");
+        let mut first = scan(&root, None);
+        let loud = Loudness { integrated_lufs: -14.0, true_peak_dbtp: -1.0 };
+        for t in &mut first.tracks {
+            t.loudness = Some(loud);
+            t.cover_key = Some("k".into());
+        }
+        fs::copy(fixture("sine440_2s.mp3"), root.join("a/part_a.mp3")).unwrap(); // part_a changes size
+        let second = scan(&root, Some(&first));
+        let sine = by_name(&second, "sine440_2s.mp3").unwrap();
+        assert_eq!((sine.loudness, sine.cover_key.as_deref()), (Some(loud), Some("k")));
+        let changed = by_name(&second, "part_a.mp3").unwrap();
+        assert_eq!((changed.loudness, changed.cover_key.as_deref()), (None, None));
+    }
+
+    #[test]
+    fn cache_roundtrip() {
+        let root = tmp("cache");
+        put(&root, "music/a/sine440_2s.mp3", "sine440_2s.mp3");
+        put(&root, "music/b/tagless.wav", "tagless.wav");
+        let paths = Paths::under(&root.join("spindle"));
+        assert!(cache::load(&paths).is_none());
+        let lib = scan(&root.join("music"), None);
+        cache::save(&paths, &lib).unwrap();
+        let back = cache::load(&paths).unwrap();
+        assert_eq!(back.root, lib.root);
+        assert_eq!(back.tracks, lib.tracks);
+        assert_eq!(back.folders, lib.folders);
+        assert_eq!(back.search.search("sine"), lib.search.search("sine"));
+        fs::write(paths.cache.join("library.json"), "{oops").unwrap();
+        assert!(cache::load(&paths).is_none());
+    }
+
+    #[test]
+    fn scan_hygiene() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("hygiene");
+        put(&root, "m/X.MP3", "sine440_2s.mp3");
+        fs::write(root.join("m/notes.txt"), "hi").unwrap();
+        put(&root, "m/.hidden/y.mp3", "sine440_2s.mp3");
+        std::os::unix::fs::symlink(".", root.join("m/loop")).unwrap();
+        fs::write(root.join("m/broken.mp3"), b"").unwrap();
+        put(&root, "m/unreadable.mp3", "sine440_2s.mp3");
+        fs::set_permissions(root.join("m/unreadable.mp3"), fs::Permissions::from_mode(0o000)).unwrap();
+
+        let lib = scan(&root, None);
+        let mut files = file_names(&lib);
+        files.sort();
+        assert_eq!(files, ["X.MP3", "broken.mp3", "unreadable.mp3"]);
+        let broken = by_name(&lib, "broken.mp3").unwrap();
+        assert_eq!((broken.title.as_str(), broken.duration_secs), ("broken", 0.0));
+
+        let missing = scan(&root.join("nope"), None);
+        assert_eq!((missing.tracks.len(), missing.folders.len()), (0, 0));
+        let empty = scan(&tmp("hygiene-empty"), None);
+        assert_eq!((empty.tracks.len(), empty.folders.len()), (0, 0));
+    }
+}

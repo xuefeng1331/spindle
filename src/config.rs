@@ -122,14 +122,18 @@ pub fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
     })
 }
 
-/// Writes a TOML file atomically: parent directories, then `<name>.tmp`, then a rename over the old file.
+/// Writes a TOML file atomically.
 pub fn save<T: Serialize>(path: &Path, v: &T) -> io::Result<()> {
+    write_atomic(path, toml::to_string(v).map_err(io::Error::other)?.as_bytes())
+}
+
+/// Parent directories, then `<name>.tmp`, then a rename over the old file, so a crash never leaves half a file.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = toml::to_string(v).map_err(io::Error::other)?;
     let tmp = with_suffix(path, ".tmp");
-    std::fs::write(&tmp, text)?;
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
 
