@@ -138,14 +138,16 @@ fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>, covers:
     // The tag reader goes by content, not extension (.oga, .m4b, misnamed files). When it can't read a file,
     // the file still lists under its cleaned name, with the container's length if the decoder can find one.
     let read = lofty::probe::Probe::open(path).ok().and_then(|p| p.guess_file_type().ok()).and_then(|p| p.read().ok());
-    let (tag_title, tag_artist, duration_secs) = match read {
+    let (tag_title, tag_artist, tag_secs) = match read {
         Some(file) => {
             let tag = file.primary_tag().or_else(|| file.first_tag());
             let text = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| tag.and_then(f).map(|s| s.into_owned());
             (text(|t| t.title()), text(|t| t.artist()), file.properties().duration().as_secs_f64())
         }
-        None => (None, None, crate::audio::probe_duration(path).unwrap_or(0.0)),
+        None => (None, None, 0.0),
     };
+    // lofty reports 0 for some files it reads (fragmented MP4s): ask the decoder then
+    let duration_secs = if tag_secs > 0.0 { tag_secs } else { crate::audio::probe_duration(path).unwrap_or(0.0) };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let name = clean_name(&stem, tag_title.as_deref(), tag_artist.as_deref());
     let cover_key = cut_cover(cover::cover_key(path, mtime));
@@ -347,6 +349,16 @@ mod tests {
         assert_eq!(back.search.search("sine"), lib.search.search("sine"));
         fs::write(paths.cache.join("library.json"), "{oops").unwrap();
         assert!(cache::load(&paths).is_none());
+    }
+
+    #[test]
+    fn fragmented_mp4_gets_its_length_from_the_decoder() {
+        // lofty reads the tags but reports length 0 for fragmented MP4s (the user's "WIMY - pages")
+        let root = tmp("fragmented");
+        put(&root, "a/fragmented.m4a", "fragmented.m4a");
+        let lib = scan(&root, None, None);
+        let t = by_name(&lib, "fragmented.m4a").unwrap();
+        assert!((t.duration_secs - 1.0).abs() < 0.05, "duration {}", t.duration_secs);
     }
 
     #[test]
