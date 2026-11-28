@@ -1,0 +1,218 @@
+//! Settings (`config.toml`), resume state (`state.toml`) and where Spindle keeps its files.
+use crate::palette::Colourway;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub colourway: Colourway,
+    pub music_root: PathBuf,
+    pub vinyl_audio: bool,
+    pub crackle: bool,
+    pub clicks: bool,
+    pub leveling: bool,
+    pub visualizer: bool,
+    pub online_lyrics: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            colourway: Colourway::QuartzWhite,
+            music_root: dirs::home_dir().unwrap_or_default().join("Music"),
+            vinyl_audio: true,
+            crackle: false,
+            clicks: true,
+            leveling: true,
+            visualizer: true,
+            online_lyrics: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+/// What the play queue was built from, so it can be rebuilt on the next launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueSource {
+    Folder(PathBuf),
+    Playlist(String),
+}
+
+/// Where playback was when Spindle quit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResumeState {
+    pub track: Option<PathBuf>,
+    pub position_secs: f64,
+    pub volume: f32,
+    pub expanded: bool,
+    pub source: Option<QueueSource>,
+    pub repeat: Repeat,
+    pub shuffle: bool,
+}
+
+impl Default for ResumeState {
+    fn default() -> Self {
+        Self { track: None, position_secs: 0.0, volume: 0.8, expanded: false, source: None, repeat: Repeat::Off, shuffle: false }
+    }
+}
+
+/// Spindle's own directories. Nothing is ever written inside the music root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    pub config: PathBuf,
+    pub state: PathBuf,
+    pub cache: PathBuf,
+    pub data: PathBuf,
+}
+
+impl Paths {
+    /// ~/.config/spindle, ~/.local/state/spindle, ~/.cache/spindle, ~/.local/share/spindle.
+    pub fn new() -> Paths {
+        let home = dirs::home_dir().unwrap_or_default();
+        let dir = |d: Option<PathBuf>, fallback: &str| d.unwrap_or_else(|| home.join(fallback)).join("spindle");
+        Paths {
+            config: dir(dirs::config_dir(), ".config"),
+            state: dir(dirs::state_dir(), ".local/state"),
+            cache: dir(dirs::cache_dir(), ".cache"),
+            data: dir(dirs::data_dir(), ".local/share"),
+        }
+    }
+
+    /// The same layout under one root, for tests.
+    pub fn under(root: &Path) -> Paths {
+        Paths { config: root.join("config"), state: root.join("state"), cache: root.join("cache"), data: root.join("data") }
+    }
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Reads a TOML file. A missing file gives the default; an unreadable one is set aside as `<name>.bad`
+/// (so the user's edits aren't lost) and gives the default.
+pub fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
+        Err(e) => {
+            eprintln!("spindle: can't read {}: {e}; using defaults", path.display());
+            return T::default();
+        }
+    };
+    toml::from_str(&text).unwrap_or_else(|e| {
+        let bad = with_suffix(path, ".bad");
+        eprintln!("spindle: {} is invalid ({e}); moved it to {} and using defaults", path.display(), bad.display());
+        let _ = std::fs::rename(path, &bad);
+        T::default()
+    })
+}
+
+/// Writes a TOML file atomically: parent directories, then `<name>.tmp`, then a rename over the old file.
+pub fn save<T: Serialize>(path: &Path, v: &T) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = toml::to_string(v).map_err(io::Error::other)?;
+    let tmp = with_suffix(path, ".tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// `config.toml` → `config.toml.bad`.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::Colourway;
+
+    fn tmp(name: &str) -> Paths {
+        let root = std::env::temp_dir().join(format!("spindle-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        Paths::under(&root)
+    }
+
+    #[test]
+    fn default_colourway_is_quartz_white() {
+        assert_eq!(Settings::default().colourway, Colourway::QuartzWhite);
+        assert_eq!(Colourway::default().name(), "Quartz White");
+        assert_eq!(Colourway::ALL[7], Colourway::SaffronOrange);
+    }
+
+    #[test]
+    fn settings_defaults_match_the_spec() {
+        let s = Settings::default();
+        assert!(s.vinyl_audio && !s.crackle && s.clicks && s.leveling && s.visualizer && s.online_lyrics);
+        assert!(s.music_root.ends_with("Music"));
+        assert_eq!(ResumeState::default().volume, 0.8);
+    }
+
+    #[test]
+    fn settings_roundtrip() {
+        let path = tmp("settings").config.join("config.toml");
+        let s = Settings { colourway: Colourway::CrimsonRed, crackle: true, clicks: false, ..Settings::default() };
+        save(&path, &s).unwrap();
+        assert_eq!(load::<Settings>(&path), s);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("colourway = \"crimson-red\""));
+    }
+
+    #[test]
+    fn resume_roundtrip() {
+        let path = tmp("resume").state.join("state.toml");
+        let r = ResumeState {
+            track: Some("/music/Không Đáng - 不值得.mp3".into()),
+            position_secs: 83.5,
+            volume: 0.6,
+            expanded: true,
+            source: Some(QueueSource::Folder("/music/China".into())),
+            repeat: Repeat::One,
+            shuffle: true,
+        };
+        save(&path, &r).unwrap();
+        assert_eq!(load::<ResumeState>(&path), r);
+    }
+
+    #[test]
+    fn missing_file_gives_default() {
+        let path = tmp("missing").config.join("config.toml");
+        assert_eq!(load::<Settings>(&path), Settings::default());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn corrupt_file_gives_default_and_bad_copy() {
+        let path = tmp("corrupt").config.join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "colourway = 5").unwrap();
+        assert_eq!(load::<Settings>(&path), Settings::default());
+        assert!(path.with_file_name("config.toml.bad").exists());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn partial_file_keeps_other_defaults() {
+        let path = tmp("partial").config.join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "crackle = true\n").unwrap();
+        assert_eq!(load::<Settings>(&path), Settings { crackle: true, ..Settings::default() });
+    }
+}
