@@ -64,3 +64,8 @@ Over the 30 s budget, accepted (see ledger): it runs once in the background and 
 Found on the way: four of the mixes have an MP3 header saying 0 frames (the encoder never filled it in). Symphonia trimmed every packet to that count and decoded them as silence, which measured −70 LUFS and earned a +52 dB boost. `audio::decoder()` now turns gapless trimming off for those files. The player (Task 8) must open files through it.
 
 Library range: −16.4 to −5.0 LUFS; gains −1.6 to −13.0 dB. Most songs are much louder than −18 LUFS, so leveling mostly turns things down.
+
+Update (after Phase 2): the true peak is now measured only where it can lower the gain (sample peak more than
+11.5 dB above the integrated loudness; ebur128's 4x interpolator lifts a peak at most 5.41 dB). The library's 18.5 h
+now takes 24.3 s (was 33.9 s; CPU 145 s, was 203 s), within the 30 s budget. Gains are identical on all 144 songs;
+77 skipped the oversampled pass, where the true peak was at most 0.90 dB above the sample peak.
