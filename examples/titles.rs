@@ -11,7 +11,7 @@ fn main() {
         Some("--search") => (None, Some(args[1..].join(" "))),
         _ => (args.first().map(PathBuf::from), None),
     };
-    let lib = scan(&root.unwrap_or_else(|| dirs::home_dir().unwrap().join("Music")), None);
+    let lib = scan(&root.unwrap_or_else(|| dirs::home_dir().unwrap().join("Music")), None, None);
     let hits: Vec<usize> = match query {
         Some(q) => lib.search.search(&q),
         None => (0..lib.tracks.len()).collect(),

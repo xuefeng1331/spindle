@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--print-titles") {
         let root = args.get(1).map(PathBuf::from).unwrap_or_else(|| load::<Settings>(&Paths::new().config.join("config.toml")).music_root);
-        print_titles(scan(&root, None));
+        print_titles(scan(&root, None, None));
         return;
     }
     println!("spindle");

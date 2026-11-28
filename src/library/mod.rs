@@ -1,6 +1,7 @@
 //! The music library: scanning, display names, search.
 pub mod cache;
 pub mod clean;
+pub mod cover;
 pub mod search;
 
 use clean::clean_name;
@@ -63,8 +64,9 @@ impl Library {
 }
 
 /// Finds every audio file under `root`. Entries of `previous` whose path, mtime and size still match are reused
-/// (keeping their loudness and cover); the rest have their tags read in parallel. A missing root gives an empty library.
-pub fn scan(root: &Path, previous: Option<&Library>) -> Library {
+/// (keeping their loudness and cover); the rest have their tags read in parallel. With `covers`, cover art is cut
+/// into that directory for new or changed tracks. A missing root gives an empty library.
+pub fn scan(root: &Path, previous: Option<&Library>, covers: Option<&Path>) -> Library {
     let mut files = Vec::new();
     walk(root, &mut files);
     let mut by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
@@ -82,7 +84,7 @@ pub fn scan(root: &Path, previous: Option<&Library>) -> Library {
 
     let prev: HashMap<&Path, &Track> = previous.map(|l| l.tracks.iter().map(|t| (t.path.as_path(), t)).collect()).unwrap_or_default();
     let jobs: Vec<(usize, &PathBuf)> = dirs.iter().enumerate().flat_map(|(i, d)| d.2.iter().map(move |f| (i, f))).collect();
-    let tracks: Vec<Track> = jobs.par_iter().map(|&(folder, path)| read_track(path, folder, &prev)).collect();
+    let tracks: Vec<Track> = jobs.par_iter().map(|&(folder, path)| read_track(path, folder, &prev, covers)).collect();
 
     let mut next = 0;
     let folders = dirs
@@ -119,10 +121,18 @@ fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>) -> Track {
+fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>, covers: Option<&Path>) -> Track {
     let (mtime, size) = std::fs::metadata(path).map(|m| (m.mtime() * 1_000_000_000 + m.mtime_nsec(), m.len())).unwrap_or((0, 0));
+    let cut_cover = |key: String| covers.and_then(|dir| cover::extract(path, dir, &key)).map(|_| key);
     if let Some(p) = prev.get(path).filter(|p| p.mtime == mtime && p.size == size) {
-        return Track { folder, ..(*p).clone() };
+        let mut t = Track { folder, ..(*p).clone() };
+        // the cover cache may have been cleared since
+        if let (Some(dir), Some(key)) = (covers, &t.cover_key) {
+            if !dir.join(format!("{key}.png")).exists() {
+                t.cover_key = cut_cover(key.clone());
+            }
+        }
+        return t;
     }
     // The tag reader goes by content, not extension (.oga, .m4b, misnamed files). When it can't read a file,
     // the file still lists under its cleaned name, with the container's length if the decoder can find one.
@@ -137,7 +147,8 @@ fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>) -> Trac
     };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let name = clean_name(&stem, tag_title.as_deref(), tag_artist.as_deref());
-    Track { path: path.to_path_buf(), folder, title: name.title, artist: name.artist, duration_secs, cover_key: None, loudness: None, mtime, size }
+    let cover_key = cut_cover(cover::cover_key(path, mtime));
+    Track { path: path.to_path_buf(), folder, title: name.title, artist: name.artist, duration_secs, cover_key, loudness: None, mtime, size }
 }
 
 /// Case-insensitive order where digit runs compare as numbers: "Track 2" < "track 10".
@@ -208,7 +219,7 @@ mod tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("spindle-scan-{}-{name}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("spindle-scan-{name}"));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -234,7 +245,7 @@ mod tests {
         put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
         put(&root, "a/cover.mp3", "cover.mp3");
         put(&root, "b/tagless.wav", "tagless.wav");
-        let lib = scan(&root, None);
+        let lib = scan(&root, None, None);
         let names: Vec<&str> = lib.folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         let sine = by_name(&lib, "sine440_2s.mp3").unwrap();
@@ -265,7 +276,7 @@ mod tests {
         for (ext, fixture_name, _) in FORMATS {
             put(&root, &format!("f/tone.{ext}"), fixture_name);
         }
-        let lib = scan(&root, None);
+        let lib = scan(&root, None, None);
         for (ext, _, title) in FORMATS {
             let t = by_name(&lib, &format!("tone.{ext}")).unwrap_or_else(|| panic!("{ext}: not found"));
             assert_eq!(t.title, title, "{ext}");
@@ -274,12 +285,29 @@ mod tests {
     }
 
     #[test]
+    fn scan_fills_cover_keys() {
+        let root = tmp("covers");
+        put(&root, "music/a/cover.mp3", "cover.mp3");
+        put(&root, "music/a/tagless.wav", "tagless.wav");
+        let (music, covers) = (root.join("music"), root.join("covers"));
+        let first = scan(&music, None, Some(&covers));
+        let key = by_name(&first, "cover.mp3").unwrap().cover_key.clone().expect("cover.mp3 has a cover");
+        assert!(covers.join(format!("{key}.png")).exists());
+        assert_eq!(by_name(&first, "tagless.wav").unwrap().cover_key, None);
+        // the cover cache was cleared: an unchanged track gets its cover back on the next scan
+        fs::remove_dir_all(&covers).unwrap();
+        let second = scan(&music, Some(&first), Some(&covers));
+        assert_eq!(by_name(&second, "cover.mp3").unwrap().cover_key.as_deref(), Some(key.as_str()));
+        assert!(covers.join(format!("{key}.png")).exists());
+    }
+
+    #[test]
     fn tracks_in_natural_order() {
         let root = tmp("natural");
         for f in ["Track 10.wav", "track 2.wav", "Track 1.wav"] {
             put(&root, &format!("x/{f}"), "tagless.wav");
         }
-        let lib = scan(&root, None);
+        let lib = scan(&root, None, None);
         assert_eq!(file_names(&lib), ["Track 1.wav", "track 2.wav", "Track 10.wav"]);
     }
 
@@ -288,14 +316,14 @@ mod tests {
         let root = tmp("reuse");
         put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
         put(&root, "a/part_a.mp3", "part_a.mp3");
-        let mut first = scan(&root, None);
+        let mut first = scan(&root, None, None);
         let loud = Loudness { integrated_lufs: -14.0, true_peak_dbtp: -1.0 };
         for t in &mut first.tracks {
             t.loudness = Some(loud);
             t.cover_key = Some("k".into());
         }
         fs::copy(fixture("sine440_2s.mp3"), root.join("a/part_a.mp3")).unwrap(); // part_a changes size
-        let second = scan(&root, Some(&first));
+        let second = scan(&root, Some(&first), None);
         let sine = by_name(&second, "sine440_2s.mp3").unwrap();
         assert_eq!((sine.loudness, sine.cover_key.as_deref()), (Some(loud), Some("k")));
         let changed = by_name(&second, "part_a.mp3").unwrap();
@@ -309,7 +337,7 @@ mod tests {
         put(&root, "music/b/tagless.wav", "tagless.wav");
         let paths = Paths::under(&root.join("spindle"));
         assert!(cache::load(&paths).is_none());
-        let lib = scan(&root.join("music"), None);
+        let lib = scan(&root.join("music"), None, None);
         cache::save(&paths, &lib).unwrap();
         let back = cache::load(&paths).unwrap();
         assert_eq!(back.root, lib.root);
@@ -332,16 +360,16 @@ mod tests {
         put(&root, "m/unreadable.mp3", "sine440_2s.mp3");
         fs::set_permissions(root.join("m/unreadable.mp3"), fs::Permissions::from_mode(0o000)).unwrap();
 
-        let lib = scan(&root, None);
+        let lib = scan(&root, None, None);
         let mut files = file_names(&lib);
         files.sort();
         assert_eq!(files, ["X.MP3", "broken.mp3", "unreadable.mp3"]);
         let broken = by_name(&lib, "broken.mp3").unwrap();
         assert_eq!((broken.title.as_str(), broken.duration_secs), ("broken", 0.0));
 
-        let missing = scan(&root.join("nope"), None);
+        let missing = scan(&root.join("nope"), None, None);
         assert_eq!((missing.tracks.len(), missing.folders.len()), (0, 0));
-        let empty = scan(&tmp("hygiene-empty"), None);
+        let empty = scan(&tmp("hygiene-empty"), None, None);
         assert_eq!((empty.tracks.len(), empty.folders.len()), (0, 0));
     }
 }

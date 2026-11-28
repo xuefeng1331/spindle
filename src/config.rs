@@ -150,7 +150,7 @@ mod tests {
     use crate::palette::Colourway;
 
     fn tmp(name: &str) -> Paths {
-        let root = std::env::temp_dir().join(format!("spindle-test-{}-{name}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("spindle-config-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         Paths::under(&root)
     }
