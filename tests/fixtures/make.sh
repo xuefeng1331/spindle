@@ -25,3 +25,19 @@ ff -i sine440_2s.mp3 -i "$tmp" -map 0 -map 1 -c:a copy -c:v mjpeg -disposition:v
 
 # 0.5 s, no tags at all
 ff -f lavfi -i "$(sine 0 0.5)" -c:a pcm_s16le -map_metadata -1 -fflags +bitexact tagless.wav
+
+# one 0.5 s tone per supported format, tagged "Tone <ext>" / "Test" where the container holds tags
+tone="aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t):s=48000:d=0.5"
+fmt() { local out=$1; shift; ff -f lavfi -i "$tone" "$@" -metadata title="Tone ${out#tone.}" -metadata artist="Test" "$out"; }
+fmt tone.mp3 -c:a libmp3lame -b:a 128k
+fmt tone.mp2 -c:a mp2 -b:a 128k  # the raw MP2 muxer writes no tags
+fmt tone.flac -c:a flac
+fmt tone.ogg -c:a libvorbis
+fmt tone.opus -c:a libopus -b:a 64k
+fmt tone.m4a -c:a aac -b:a 128k
+fmt tone.aac -c:a aac -b:a 128k -f adts -write_id3v2 1
+fmt tone.wav -c:a pcm_s16le
+fmt tone.aiff -c:a pcm_s16be -write_id3v2 1
+fmt tone.caf -c:a alac
+fmt tone.webm -c:a libopus -b:a 64k
+fmt tone.mka -c:a flac

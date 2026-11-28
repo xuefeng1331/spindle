@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const AUDIO: [&str; 5] = ["mp3", "flac", "ogg", "m4a", "wav"];
+/// Extensions (any case) Spindle lists. Each one is decodable; `audio::tests` and `FORMATS` prove it.
+const AUDIO: [&str; 15] = ["mp3", "mp2", "flac", "ogg", "oga", "opus", "m4a", "m4b", "aac", "wav", "aiff", "aif", "caf", "webm", "mka"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
@@ -123,14 +124,16 @@ fn read_track(path: &Path, folder: usize, prev: &HashMap<&Path, &Track>) -> Trac
     if let Some(p) = prev.get(path).filter(|p| p.mtime == mtime && p.size == size) {
         return Track { folder, ..(*p).clone() };
     }
-    // An unreadable or broken file stays in the list with its cleaned filename and no duration.
-    let (tag_title, tag_artist, duration_secs) = match lofty::read_from_path(path) {
-        Ok(file) => {
+    // The tag reader goes by content, not extension (.oga, .m4b, misnamed files). When it can't read a file,
+    // the file still lists under its cleaned name, with the container's length if the decoder can find one.
+    let read = lofty::probe::Probe::open(path).ok().and_then(|p| p.guess_file_type().ok()).and_then(|p| p.read().ok());
+    let (tag_title, tag_artist, duration_secs) = match read {
+        Some(file) => {
             let tag = file.primary_tag().or_else(|| file.first_tag());
             let text = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| tag.and_then(f).map(|s| s.into_owned());
             (text(|t| t.title()), text(|t| t.artist()), file.properties().duration().as_secs_f64())
         }
-        Err(_) => (None, None, 0.0),
+        None => (None, None, crate::audio::probe_duration(path).unwrap_or(0.0)),
     };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let name = clean_name(&stem, tag_title.as_deref(), tag_artist.as_deref());
@@ -171,6 +174,27 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
         }
     }
 }
+
+/// Each listed extension, the fixture it is tested with, and the title a scan shows: the tag's, or the file name
+/// when the container or the tag reader has none.
+#[cfg(test)]
+pub(crate) const FORMATS: [(&str, &str, &str); 15] = [
+    ("mp3", "tone.mp3", "Tone mp3"),
+    ("mp2", "tone.mp2", "tone"),
+    ("flac", "tone.flac", "Tone flac"),
+    ("ogg", "tone.ogg", "Tone ogg"),
+    ("oga", "tone.ogg", "Tone ogg"),
+    ("opus", "tone.opus", "Tone opus"),
+    ("m4a", "tone.m4a", "Tone m4a"),
+    ("m4b", "tone.m4a", "Tone m4a"),
+    ("aac", "tone.aac", "Tone aac"),
+    ("wav", "tone.wav", "Tone wav"),
+    ("aiff", "tone.aiff", "Tone aiff"),
+    ("aif", "tone.aiff", "Tone aiff"),
+    ("caf", "tone.caf", "tone"),
+    ("webm", "tone.webm", "tone"),
+    ("mka", "tone.mka", "tone"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -224,6 +248,29 @@ mod tests {
         }
         assert_eq!(lib.folders.iter().map(|f| f.tracks.len()).sum::<usize>(), lib.tracks.len());
         assert_eq!(lib.search.search("tagless b").len(), 1);
+    }
+
+    #[test]
+    fn audio_list_matches_tested_formats() {
+        let mut listed: Vec<&str> = AUDIO.to_vec();
+        let mut tested: Vec<&str> = FORMATS.iter().map(|f| f.0).collect();
+        listed.sort();
+        tested.sort();
+        assert_eq!(listed, tested);
+    }
+
+    #[test]
+    fn scan_reads_every_format() {
+        let root = tmp("formats");
+        for (ext, fixture_name, _) in FORMATS {
+            put(&root, &format!("f/tone.{ext}"), fixture_name);
+        }
+        let lib = scan(&root, None);
+        for (ext, _, title) in FORMATS {
+            let t = by_name(&lib, &format!("tone.{ext}")).unwrap_or_else(|| panic!("{ext}: not found"));
+            assert_eq!(t.title, title, "{ext}");
+            assert!((t.duration_secs - 0.5).abs() < 0.1, "{ext}: duration {}", t.duration_secs);
+        }
     }
 
     #[test]
