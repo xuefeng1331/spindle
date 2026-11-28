@@ -3,13 +3,16 @@
 use super::cache::{TrackBuffer, fill};
 use super::decode::{BLOCK_FRAMES, FileSource, FrameSource};
 use super::mixer::{Mixer, MixerMsg, Shared};
-use super::output;
+use super::output::{self, Output};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long the record stays still before the sound card is stopped (and with it ~170 wakeups a second).
+const SLEEP_AFTER: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(30) };
 
 pub enum Command {
     Load { path: PathBuf, start_secs: f64, gain_db: f32, play: bool },
@@ -72,7 +75,7 @@ impl Engine {
     }
 
     /// `open_output` builds a running output around a mixer; tests pass a fake sound card.
-    pub fn start_with<S: 'static>(open_output: impl FnMut(Mixer, Lost) -> anyhow::Result<S> + Send + 'static) -> anyhow::Result<Engine> {
+    pub fn start_with<S: Output + 'static>(open_output: impl FnMut(Mixer, Lost) -> anyhow::Result<S> + Send + 'static) -> anyhow::Result<Engine> {
         let (tx, rx) = crossbeam_channel::unbounded();
         let (events_tx, events) = crossbeam_channel::unbounded();
         let (ready_tx, ready) = crossbeam_channel::bounded(1);
@@ -152,13 +155,16 @@ struct Control<S, F> {
     /// A seek's block, filled around until the playhead's own `want` arrives there. Until the mixer takes the seek,
     /// `want` still names the old place, and filling there would evict what the seek just decoded.
     seek_block: Option<usize>,
+    /// When the record last stopped turning with no command since; the output stops SLEEP_AFTER later.
+    still_since: Option<Instant>,
+    asleep: bool,
     // replayed into a rebuilt output
     fx: (bool, bool, bool),
     volume: f32,
     mute: bool,
 }
 
-impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
+impl<S: Output, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
     fn new(open: F, rx: Receiver<Ctl>, tx: Sender<Ctl>, events: Sender<EngineEvent>, shared: Arc<Shared>, vis: Arc<Mutex<Consumer<f32>>>) -> Self {
         Control {
             open,
@@ -177,6 +183,8 @@ impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
             seen_serial: 0,
             seen_ended: false,
             seek_block: None,
+            still_since: None,
+            asleep: false,
             fx: (true, false, true),
             volume: 1.0,
             mute: false,
@@ -196,6 +204,7 @@ impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
         });
         self.stream = None; // let go of the device first
         self.stream = Some((self.open)(mixer, lost)?);
+        (self.asleep, self.still_since) = (false, None); // a new output starts running
         self.msgs = msgs;
         self.old = old_rx;
         *self.vis.lock().unwrap() = vis_rx;
@@ -225,7 +234,8 @@ impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
         loop {
             // wake often only while the record turns; commands wake it at once
             let moving = self.shared.rate() != 0.0;
-            let wait = Duration::from_millis(if moving { 5 } else { 50 });
+            // asleep, nothing changes until a command arrives
+            let wait = Duration::from_millis(if self.asleep { 3_600_000 } else if moving { 5 } else { 50 });
             let first = match self.rx.recv_timeout(wait) {
                 Ok(c) => Some(c),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -233,7 +243,10 @@ impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
             };
             for c in first.into_iter().chain(std::iter::from_fn(|| self.rx.try_recv().ok()).collect::<Vec<_>>()) {
                 match c {
-                    Ctl::Cmd(cmd) => self.command(cmd),
+                    Ctl::Cmd(cmd) => {
+                        self.wake();
+                        self.command(cmd)
+                    }
                     Ctl::Lost(g) if g == self.generation => {
                         if !self.reopen() {
                             return;
@@ -244,6 +257,30 @@ impl<S, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
                 }
             }
             self.maintain();
+            self.sleep_when_still();
+        }
+    }
+
+    /// Restarts a stopped output before a command reaches the mixer, and restarts the stillness clock.
+    fn wake(&mut self) {
+        self.still_since = None;
+        if self.asleep {
+            self.asleep = false;
+            self.shared.resumed.store(true, Ordering::Relaxed);
+            if let Some(s) = &self.stream {
+                s.set_running(true);
+            }
+        }
+    }
+
+    fn sleep_when_still(&mut self) {
+        if self.shared.rate() != 0.0 {
+            self.still_since = None;
+        } else if !self.asleep && self.still_since.get_or_insert_with(Instant::now).elapsed() >= SLEEP_AFTER {
+            if let Some(s) = &self.stream {
+                s.set_running(false);
+                self.asleep = true;
+            }
         }
     }
 
@@ -373,7 +410,14 @@ mod tests {
     /// A pretend sound card: renders the mixer in real time on a thread until dropped.
     struct FakeStream {
         stop: Arc<AtomicBool>,
+        running: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Output for FakeStream {
+        fn set_running(&self, on: bool) {
+            self.running.store(on, Ordering::Relaxed);
+        }
     }
 
     impl Drop for FakeStream {
@@ -385,20 +429,23 @@ mod tests {
 
     type LostSlot = Arc<Mutex<Option<Lost>>>;
 
-    fn fake(opens: Arc<AtomicUsize>, lost: LostSlot) -> impl FnMut(Mixer, Lost) -> anyhow::Result<FakeStream> + Send + 'static {
+    fn fake(opens: Arc<AtomicUsize>, lost: LostSlot, running: Arc<AtomicBool>) -> impl FnMut(Mixer, Lost) -> anyhow::Result<FakeStream> + Send + 'static {
         move |mut mixer, on_lost| {
             opens.fetch_add(1, Ordering::Relaxed);
             *lost.lock().unwrap() = Some(on_lost);
+            running.store(true, Ordering::Relaxed);
             let stop = Arc::new(AtomicBool::new(false));
-            let s = stop.clone();
+            let (s, r) = (stop.clone(), running.clone());
             let thread = std::thread::spawn(move || {
                 let mut out = vec![0.0; 1024];
                 while !s.load(Ordering::Relaxed) {
-                    mixer.render(&mut out);
+                    if r.load(Ordering::Relaxed) {
+                        mixer.render(&mut out);
+                    }
                     std::thread::sleep(Duration::from_secs_f64(512.0 / 44_100.0));
                 }
             });
-            Ok(FakeStream { stop, thread: Some(thread) })
+            Ok(FakeStream { stop, running: running.clone(), thread: Some(thread) })
         }
     }
 
@@ -406,9 +453,9 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
     }
 
-    fn engine() -> (Engine, Arc<AtomicUsize>, LostSlot) {
-        let (opens, lost) = (Arc::new(AtomicUsize::new(0)), LostSlot::default());
-        (Engine::start_with(fake(opens.clone(), lost.clone())).unwrap(), opens, lost)
+    fn engine() -> (Engine, Arc<AtomicUsize>, LostSlot, Arc<AtomicBool>) {
+        let (opens, lost, running) = (Arc::new(AtomicUsize::new(0)), LostSlot::default(), Arc::new(AtomicBool::new(false)));
+        (Engine::start_with(fake(opens.clone(), lost.clone(), running.clone())).unwrap(), opens, lost, running)
     }
 
     fn wait_for(engine: &Engine, secs: f64, mut want: impl FnMut(&EngineEvent) -> bool) -> bool {
@@ -465,7 +512,7 @@ mod tests {
 
     #[test]
     fn stream_lost_reopens_and_resumes() {
-        let (e, opens, lost) = engine();
+        let (e, opens, lost, _) = engine();
         e.send(Command::Load { path: fixture("sine440_2s.mp3"), start_secs: 0.8, gain_db: 0.0, play: false });
         assert!(until(1.0, || (e.snapshot().pos_secs - 0.8).abs() < 0.01));
         (lost.lock().unwrap().as_ref().unwrap())();
@@ -529,6 +576,22 @@ mod tests {
         let s = e.snapshot();
         assert!(s.pos_secs < 20.0, "moved back: {s:?}"); // 16 s back, then ~2 s of coasting up to speed
         assert_eq!(s.starved_frames, 0, "{s:?}");
+    }
+
+    #[test]
+    fn still_record_lets_the_sound_card_sleep() {
+        let (e, _, _, running) = engine();
+        let asleep = || !running.load(Ordering::Relaxed);
+        e.send(Command::Load { path: fixture("sine440_2s.mp3"), start_secs: 0.5, gain_db: 0.0, play: false });
+        assert!(until(0.2, || e.snapshot().serial == 1));
+        assert!(!asleep(), "not straight away");
+        assert!(until(1.5, asleep), "asleep once still for a while");
+        e.send(Command::Tick);
+        assert!(until(0.05, || !asleep()), "a command wakes it");
+        assert!(e.shared.resumed.load(Ordering::Relaxed) || !asleep(), "the callback is told to forget the gap");
+        e.send(Command::Play);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!asleep() && e.snapshot().pos_secs > 0.7, "stays awake while turning: {:?}", e.snapshot());
     }
 
     #[test]

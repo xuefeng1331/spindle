@@ -18,6 +18,18 @@ fn make_realtime() {
     unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) };
 }
 
+/// A sound card the engine can stop while the record is still, so the process and the device can sleep.
+pub trait Output {
+    fn set_running(&self, on: bool);
+}
+
+impl Output for cpal::Stream {
+    fn set_running(&self, on: bool) {
+        // a failure here reaches the error callback as a lost output, which rebuilds the stream
+        let _ = if on { self.play() } else { self.pause() };
+    }
+}
+
 pub fn open(mixer: Mixer, lost: Lost) -> anyhow::Result<cpal::Stream> {
     let shared = mixer.shared();
     let mut mixer = Some(mixer);
@@ -45,6 +57,9 @@ pub fn open(mixer: Mixer, lost: Lost) -> anyhow::Result<cpal::Stream> {
                     }
                     let Some(m) = held.as_mut() else { return out.fill(0.0) };
                     let period = out.len() as f64 / 2.0 / RATE as f64;
+                    if shared.resumed.swap(false, Relaxed) {
+                        last = None;
+                    }
                     if last.is_some_and(|l| start.duration_since(l).as_secs_f64() > 1.5 * period) {
                         shared.late_callbacks.fetch_add(1, Relaxed);
                     }

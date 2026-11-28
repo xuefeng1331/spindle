@@ -43,6 +43,8 @@ pub struct Shared {
     pub ended: AtomicBool,
     /// The playing track's length (it can shrink when decoding finds the real end).
     pub duration_bits: AtomicU64,
+    /// Set when a stopped output starts again, so the callback doesn't count the pause as a late callback.
+    pub resumed: AtomicBool,
 }
 
 impl Shared {
