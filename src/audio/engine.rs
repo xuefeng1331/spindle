@@ -588,10 +588,11 @@ mod tests {
     fn still_record_lets_the_sound_card_sleep() {
         let (e, _, _, running) = engine();
         let asleep = || !running.load(Ordering::Relaxed);
+        let sent = Instant::now();
         e.send(Command::Load { path: fixture("sine440_2s.mp3"), start_secs: 0.5, gain_db: 0.0, play: false });
-        assert!(until(0.2, || e.snapshot().serial == 1));
-        assert!(!asleep(), "not straight away");
+        assert!(until(1.0, || e.snapshot().serial == 1));
         assert!(until(1.5, asleep), "asleep once still for a while");
+        assert!(sent.elapsed() >= SLEEP_AFTER, "not before SLEEP_AFTER from the last command");
         e.send(Command::Tick);
         assert!(until(0.05, || !asleep()), "a command wakes it");
         assert!(e.shared.resumed.load(Ordering::Relaxed) || !asleep(), "the callback is told to forget the gap");

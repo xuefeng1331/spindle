@@ -85,10 +85,22 @@ pub fn analyse_missing(lib: &mut Library, on_progress: impl Fn(usize, usize) + S
     // longest first, each idle thread taking the next file, so a 99-minute mix never starts last
     todo.sort_by(|a, b| b.duration_secs.total_cmp(&a.duration_secs));
     let (total, done) = (todo.len(), AtomicUsize::new(0));
-    todo.into_iter().par_bridge().for_each(|t| {
-        t.loudness = analyse_file(&t.path);
-        on_progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+    let work = || {
+        todo.into_iter().par_bridge().for_each(|t| {
+            t.loudness = analyse_file(&t.path);
+            on_progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+        })
+    };
+    // Its own pool at the lowest priority: as fast on an idle machine, and the decoder and the UI go first.
+    // SAFETY: sets the nice value of the pool's own new thread.
+    let low = rayon::ThreadPoolBuilder::new().start_handler(|_| {
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
     });
+    let low = low.build();
+    match low {
+        Ok(pool) => pool.install(work),
+        Err(_) => work(),
+    }
 }
 
 #[cfg(test)]
@@ -205,7 +217,15 @@ mod tests {
         std::fs::write(root.join("a/broken.mp3"), b"").unwrap();
         let mut lib = super::super::scan(&root, None, None);
         let calls = std::sync::Mutex::new(Vec::new());
-        analyse_missing(&mut lib, |done, total| calls.lock().unwrap().push((done, total)));
+        let nice = std::sync::Mutex::new(Vec::new());
+        analyse_missing(&mut lib, |done, total| {
+            calls.lock().unwrap().push((done, total));
+            // SAFETY: reads the calling (worker) thread's nice value
+            nice.lock().unwrap().push(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) });
+        });
+        assert!(nice.into_inner().unwrap().iter().all(|&n| n == 19), "background work yields to the player and the UI");
+        // SAFETY: as above, on the test's own thread
+        assert_ne!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, 19, "the caller's thread is left alone");
         let loud = |f: &str| lib.tracks.iter().find(|t| t.path.ends_with(f)).unwrap().loudness;
         assert!(loud("sine.mp3").is_some() && loud("tone.flac").is_some());
         assert_eq!(loud("broken.mp3"), None);
