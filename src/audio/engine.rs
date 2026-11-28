@@ -233,9 +233,15 @@ impl<S: Output, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
     fn run(&mut self) {
         loop {
             // wake often only while the record turns; commands wake it at once
-            let moving = self.shared.rate() != 0.0;
-            // asleep, nothing changes until a command arrives
-            let wait = Duration::from_millis(if self.asleep { 3_600_000 } else if moving { 5 } else { 50 });
+            // Decoding keeps 3 s ahead at normal speed, so 20 ms is plenty; a fast scrub eats that window 8x faster.
+            // Asleep, nothing changes until a command arrives.
+            let rate = self.shared.rate().abs();
+            let wait = Duration::from_millis(match rate {
+                _ if self.asleep => 3_600_000,
+                r if r > 1.5 => 5,
+                r if r > 0.0 => 20,
+                _ => 50,
+            });
             let first = match self.rx.recv_timeout(wait) {
                 Ok(c) => Some(c),
                 Err(RecvTimeoutError::Timeout) => None,
