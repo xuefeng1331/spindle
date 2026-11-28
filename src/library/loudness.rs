@@ -1,13 +1,10 @@
 //! EBU R128 loudness per track, and the gain that levels it to −18 LUFS without pushing peaks past −1 dBTP.
 use super::{Library, Loudness};
+use crate::audio::decode::{FileSource, FrameSource};
 use ebur128::{Channel, EbuR128, Mode};
 use rayon::prelude::*;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 
 /// The quietest values stored: R128's absolute gate, and the floor of 24-bit audio. Silence would otherwise be
 /// −∞, which JSON can't hold.
@@ -35,38 +32,17 @@ pub fn analyse_interleaved(samples: &[f32], channels: u32, rate: u32) -> Loudnes
     finish(&m, channels)
 }
 
-/// Decodes the whole file once (streaming, not held in memory). A file cut short is measured up to where it
-/// breaks; None when nothing decodes.
+/// Decodes the whole file once, block by block through the player's decoder, so it measures what will play. A file
+/// cut short is measured up to where it breaks; None when nothing decodes.
 pub fn analyse_file(path: &Path) -> Option<Loudness> {
-    let mss = MediaSourceStream::new(Box::new(std::fs::File::open(path).ok()?), Default::default());
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
+    let mut src = FileSource::open(path).ok()?;
+    let mut m = meter(2, src.info().rate)?;
+    let mut blocks = 0;
+    while let Ok(block) = src.decode_block(blocks) {
+        m.add_frames_f32(&block).ok()?;
+        blocks += 1;
     }
-    let mut reader = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
-    let track = reader.default_track(TrackType::Audio)?;
-    let id = track.id;
-    let mut decoder = crate::audio::decoder(track)?;
-    let (mut m, mut shape, mut samples) = (None, (0, 0), Vec::new());
-    while let Ok(Some(packet)) = reader.next_packet() {
-        if packet.track_id != id {
-            continue;
-        }
-        let Ok(buf) = decoder.decode(&packet) else { continue }; // a damaged packet is skipped, as the player would
-        if buf.frames() == 0 {
-            continue; // the meter starts at the first real audio, so a file that yields none stays unmeasured
-        }
-        let now = (buf.spec().channels().count() as u32, buf.spec().rate());
-        if m.is_none() {
-            (m, shape) = (meter(now.0, now.1), now);
-        }
-        if now != shape {
-            continue;
-        }
-        buf.copy_to_vec_interleaved::<f32>(&mut samples);
-        m.as_mut()?.add_frames_f32(&samples).ok()?;
-    }
-    Some(finish(m.as_ref()?, shape.0))
+    (blocks > 0).then(|| finish(&m, 2))
 }
 
 /// dB to add so the track plays near −18 LUFS, lowered if that would push its true peak above −1 dBTP.

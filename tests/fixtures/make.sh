@@ -48,3 +48,6 @@ off=$(grep -obUa Info zero_count.mp3 | head -1 | cut -d: -f1)
 printf '\0\0\0\0' | dd of=zero_count.mp3 bs=1 seek=$((off + 8)) conv=notrunc status=none
 # a WAV with a header and no samples
 ff -f lavfi -i anullsrc=r=44100:cl=stereo -t 0 -c:a pcm_s16le empty.wav
+# channel mapping: a mono sine, and 5.1 with a different constant per channel (FL 0.25, FR -0.5, FC 0.75, rest 0)
+ff -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t):s=44100:d=0.5" -c:a pcm_s16le mono.wav
+ff -f lavfi -i "aevalsrc=0.25|-0.5|0.75|0|0|0:s=44100:d=0.5:c=5.1" -c:a flac surround.flac

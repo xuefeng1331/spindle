@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1"
+arc-swap = "1.9"
 cpal = { version = "0.18", features = ["pipewire"] }
 crossbeam-channel = "0.5"
 dirs = "7"

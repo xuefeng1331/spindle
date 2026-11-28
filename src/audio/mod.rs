@@ -1,4 +1,7 @@
-//! Audio. Task 8 adds the decoder; for now, the codecs and the length probe the library scan relies on.
+//! Audio: codecs, block decoding and caching, and (later) the playhead, mixer and output.
+pub mod cache;
+pub mod decode;
+
 use std::path::Path;
 use std::sync::LazyLock;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
@@ -40,7 +43,8 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
         let rate = track.codec_params.as_ref()?.audio()?.sample_rate?;
         Some(track.num_frames? as f64 / rate as f64)
     };
-    let stated = track.time_base.zip(track.duration).and_then(|(tb, d)| tb.calc_duration(d)).map(|t| t.as_secs_f64()).or_else(from_frames);
+    // a zero length is a header nobody filled in (zero-count MP3s), not a real one
+    let stated = track.time_base.zip(track.duration).and_then(|(tb, d)| tb.calc_duration(d)).map(|t| t.as_secs_f64()).or_else(from_frames).filter(|&s| s > 0.0);
     if stated.is_some() {
         return stated;
     }
