@@ -2,8 +2,10 @@
 //! folder \t filename \t tag title \t tag artist \t clean title \t clean artist (tab-separated).
 //!
 //! cargo run --release --example titles [-- <root>]   (default ~/Music)
+//! cargo run --release --example titles -- --search khong dang   (only the rows that match)
 use lofty::prelude::*;
 use spindle::library::clean::clean_name;
+use spindle::library::search::SearchIndex;
 use std::path::{Path, PathBuf};
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -25,10 +27,17 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    let root = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap().join("Music"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (root, query) = match args.first().map(String::as_str) {
+        Some("--search") => (None, Some(args[1..].join(" "))),
+        _ => (args.first().map(PathBuf::from), None),
+    };
+    let root = root.unwrap_or_else(|| dirs::home_dir().unwrap().join("Music"));
     let mut files = Vec::new();
     walk(&root, &mut files);
     files.sort();
+    let mut lines = Vec::new();
+    let mut rows = Vec::new();
     for f in files {
         let stem = f.file_stem().unwrap_or_default().to_string_lossy();
         let folder = f.parent().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
@@ -40,12 +49,20 @@ fn main() {
             Err(_) => (None, None),
         };
         let c = clean_name(&stem, tag_title.as_deref(), tag_artist.as_deref());
-        println!(
+        lines.push(format!(
             "{folder}\t{stem}\t{}\t{}\t{}\t{}",
             tag_title.unwrap_or_default(),
             tag_artist.unwrap_or_default(),
             c.title,
-            c.artist.unwrap_or_default()
-        );
+            c.artist.clone().unwrap_or_default()
+        ));
+        rows.push((c.title, c.artist, folder.into_owned()));
+    }
+    let hits: Vec<usize> = match query {
+        Some(q) => SearchIndex::new(rows.iter().map(|(t, a, f)| (t.as_str(), a.as_deref(), f.as_str()))).search(&q),
+        None => (0..lines.len()).collect(),
+    };
+    for i in hits {
+        println!("{}", lines[i]);
     }
 }
