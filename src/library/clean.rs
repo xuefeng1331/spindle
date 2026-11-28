@@ -18,6 +18,11 @@ const JUNK: [&str; 8] = [
     "lyrics video",
     "lyric video",
 ];
+/// Words that make a bracket group or `|` section junk when it holds nothing else.
+const JUNK_WORDS: [&str; 16] = [
+    "official", "music", "video", "audio", "lyric", "lyrics", "mv", "m/v", "visualizer", "visual", "vietsub", "pinyin",
+    "1080p", "720p", "h264", "reup",
+];
 const DASHES: [char; 3] = ['-', '–', '—'];
 
 /// Cleans a name for display. Tags win over the filename when there is a title tag.
@@ -37,9 +42,15 @@ pub fn clean_name(file_stem: &str, tag_title: Option<&str>, tag_artist: Option<&
     let (title, artist) = match parts.len() {
         0 => (file_stem.trim().to_string(), tag_artist),
         1 => (parts.remove(0), tag_artist),
-        n => {
-            let matches = |p: &String| tag_artist.as_deref().is_some_and(|a| a.to_lowercase() == p.to_lowercase());
-            let artist_first = if matches(&parts[0]) {
+        _ => {
+            // "Artist - Title - Artist": the uploader's name repeated at the end
+            let repeated = parts.len() >= 3 && parts[0].to_lowercase() == parts[parts.len() - 1].to_lowercase();
+            if repeated {
+                parts.pop();
+            }
+            let n = parts.len();
+            let matches = |p: &String| tag_artist.as_deref().is_some_and(|a| names_artist(p, a));
+            let artist_first = if repeated || matches(&parts[0]) {
                 true
             } else if matches(&parts[n - 1]) {
                 false
@@ -53,11 +64,18 @@ pub fn clean_name(file_stem: &str, tag_title: Option<&str>, tag_artist: Option<&
     CleanName { title, artist }
 }
 
-/// "LyLy Official" → "LyLy", "Foo - Topic" → "Foo".
+/// "LyLy Official" → "LyLy", "Foo - Topic" → "Foo", "KeshiVEVO" → "Keshi".
 fn clean_artist(a: &str) -> String {
     let a = a.trim();
-    let a = a.strip_suffix(" - Topic").or_else(|| a.strip_suffix(" Official")).unwrap_or(a);
+    let a = a.strip_suffix(" - Topic").or_else(|| a.strip_suffix(" Official")).or_else(|| a.strip_suffix("VEVO")).unwrap_or(a);
     a.trim().to_string()
+}
+
+/// True when `side` is the artist, or lists the artist among several names ("Dab, Chilythoi").
+fn names_artist(side: &str, artist: &str) -> bool {
+    let (side, artist) = (side.to_lowercase(), artist.to_lowercase());
+    side == artist
+        || [" x ", " & ", " ft. ", " feat. "].iter().fold(side, |s, sep| s.replace(sep, ",")).split(',').any(|n| n.trim() == artist)
 }
 
 /// Cuts a trailing `-` + 11-character YouTube id (yt-dlp's default naming). Real ids mix digits and
@@ -78,7 +96,7 @@ fn strip_youtube_id(s: &mut String) -> bool {
     ok
 }
 
-/// Removes the JUNK phrases (whole words, any case) and a trailing "M/V" or "MV".
+/// Removes the JUNK phrases (whole words, any case), junk bracket groups, and trailing "MV"/"OFFICIAL" marks.
 fn remove_junk(s: &mut String) {
     for phrase in JUNK {
         // ASCII lowercasing keeps byte offsets, so positions found in `lower` are valid in `s`.
@@ -92,26 +110,84 @@ fn remove_junk(s: &mut String) {
             s.replace_range(at..end, " ");
         }
     }
-    let trimmed = s.trim_end();
-    for token in ["M/V", "MV"] {
-        if let Some(rest) = trimmed.strip_suffix(token) {
-            if rest.is_empty() || rest.ends_with(char::is_whitespace) {
-                *s = rest.to_string();
-                return;
-            }
+    *s = remove_junk_groups(s);
+    loop {
+        let trimmed = s.trim_end();
+        let rest = ["M/V", "MV", "OFFICIAL", "Official"]
+            .iter()
+            .find_map(|t| trimmed.strip_suffix(t))
+            .filter(|r| r.is_empty() || r.ends_with(char::is_whitespace));
+        match rest {
+            Some(rest) => *s = rest.to_string(),
+            None => break,
         }
     }
 }
 
-/// Drops empty `|` sections, collapses spaces, and trims separators off the ends.
+fn is_junk_words(s: &str) -> bool {
+    s.split(|c: char| c.is_whitespace() || c == '+' || c == ',')
+        .filter(|w| !w.is_empty())
+        .all(|w| JUNK_WORDS.contains(&w.to_lowercase().as_str()))
+}
+
+/// Drops bracket groups that hold only junk words or nothing, and a "(1)" duplicate-download mark at the end.
+fn remove_junk_groups(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some(end) = group_end(&chars, i) {
+            let inner: String = chars[i + 1..end].iter().collect();
+            let inner = inner.trim();
+            let at_end = chars[end + 1..].iter().all(|c| c.is_whitespace());
+            let dup_mark = at_end && inner.len() <= 2 && !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit());
+            if is_junk_words(inner) || dup_mark {
+                out.push(' ');
+                i = end + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn closer(c: char) -> Option<char> {
+    match c {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '【' => Some('】'),
+        _ => None,
+    }
+}
+
+/// Index of the bracket that closes the one opened at `i`, if `i` opens one and it closes with the right kind.
+fn group_end(chars: &[char], i: usize) -> Option<usize> {
+    let close = closer(chars[i])?;
+    let mut depth = 0;
+    for (j, &c) in chars.iter().enumerate().skip(i) {
+        if closer(c).is_some() {
+            depth += 1;
+        } else if matches!(c, ')' | ']' | '】') {
+            depth -= 1;
+            if depth == 0 {
+                return (c == close).then_some(j);
+            }
+        }
+    }
+    None
+}
+
+/// Drops empty or junk `|` sections, collapses spaces, and trims separators off the ends.
 fn tidy(s: &str) -> String {
     let joined = if s.contains('|') {
-        s.split('|').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" | ")
+        s.split('|').map(str::trim).filter(|p| !is_junk_words(p)).collect::<Vec<_>>().join(" | ")
     } else {
         s.to_string()
     };
     let collapsed = joined.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.trim_matches(|c: char| c.is_whitespace() || c == '|' || DASHES.contains(&c)).to_string()
+    collapsed.trim_matches(|c: char| c.is_whitespace() || c == '|' || c == '/' || DASHES.contains(&c)).to_string()
 }
 
 /// Splits on a dash that has whitespace on at least one side and isn't inside brackets.
@@ -139,26 +215,8 @@ fn split_dashes(s: &str) -> Vec<String> {
 
 /// True for a part like "(DJ尤宏)": one bracket pair around everything.
 fn is_one_bracket_group(p: &str) -> bool {
-    let close = match p.chars().next() {
-        Some('(') => ')',
-        Some('[') => ']',
-        Some('【') => '】',
-        _ => return false,
-    };
-    let mut depth = 0;
-    for (i, c) in p.char_indices() {
-        match c {
-            '(' | '[' | '【' => depth += 1,
-            ')' | ']' | '】' => {
-                depth -= 1;
-                if depth == 0 {
-                    return c == close && i + c.len_utf8() == p.len();
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+    let chars: Vec<char> = p.chars().collect();
+    !chars.is_empty() && group_end(&chars, 0) == Some(chars.len() - 1)
 }
 
 #[cfg(test)]
@@ -180,6 +238,17 @@ mod tests {
             (("[달의 연인 - 보보경심 려 OST Part 6] 에픽하이 (EPIK HIGH) - 내 마음이 들리나요 Can You Hear My Heart (Feat. 이하이 LEE HI)-F_9pZv0wn9Q", None, None),
              ("내 마음이 들리나요 Can You Hear My Heart (Feat. 이하이 LEE HI)", Some("[달의 연인 - 보보경심 려 OST Part 6] 에픽하이 (EPIK HIGH)"))),
             (("3107-2 ｜ DuongG x NÂU x W⧸N ｜ OFFICIAL MV-AUz0JNWLt30", None, None), ("3107-2 | DuongG x NÂU x W/N", None)),
+            // junk in brackets and in | sections goes, brackets included
+            (("2. Da Key - GUrbane (Official Audio) - All Black Records", Some("2. Da Key - GUrbane (Official Audio)"), Some("All Black Records")), ("2. Da Key", Some("GUrbane"))),
+            (("keshi - LIMBO (Visualizer) - KeshiVEVO", Some("keshi - LIMBO (Visualizer)"), Some("KeshiVEVO")), ("LIMBO", Some("keshi"))),
+            (("VCT - VẾT MƯA  OFFICIAL - VCT", Some("VCT - VẾT MƯA | OFFICIAL"), Some("VCT")), ("VẾT MƯA", Some("VCT"))),
+            (("Tìm Một Người Như Thế - Trungg I.U _ OFFICIAL - Chang", Some("Tìm Một Người Như Thế - Trungg I.U / OFFICIAL"), Some("Chang")), ("Tìm Một Người Như Thế", Some("Trungg I.U"))),
+            (("Phu Quang - Chau Tham (浮光 - 周深)", Some("[Pinyin + Vietsub] Phù Quang - Châu Thâm (浮光 - 周深)"), Some("Yuling_玲")), ("Phù Quang", Some("Châu Thâm (浮光 - 周深)"))),
+            (("TƯƠNG TƯ  CLOW X FLEPY (ft. DARKC)  Official Video - Clow (1080p, h264) (1)", None, None), ("TƯƠNG TƯ CLOW X FLEPY (ft. DARKC)", Some("Clow"))),
+            // the tag artist is one of several names on a side
+            (("Dab, Chilythoi - overtired - Dab", Some("Dab, Chilythoi - overtired"), Some("Dab")), ("overtired", Some("Dab, Chilythoi"))),
+            // "Artist - Title - Artist": the uploader repeated at the end
+            (("WIMY - pages (Official Video) - WIMY (1080p, h264)", None, None), ("pages", Some("WIMY"))),
         ];
         for (i, ((stem, tag_title, tag_artist), (title, artist))) in cases.iter().enumerate() {
             let got = clean_name(stem, *tag_title, *tag_artist);
