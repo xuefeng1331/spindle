@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Superpowers Brainstorming</title>
+  <style>
+    /*
+     * BRAINSTORM COMPANION FRAME TEMPLATE
+     *
+     * This template provides a consistent frame with:
+     * - OS-aware light/dark theming
+     * - Header branding and connection status
+     * - Scrollable main content area
+     * - CSS helpers for common UI patterns
+     *
+     * Content is injected via placeholder comment in #frame-content.
+     */
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+
+    /* ===== THEME VARIABLES ===== */
+    :root {
+      --bg-primary: #f5f5f7;
+      --bg-secondary: #ffffff;
+      --bg-tertiary: #e5e5e7;
+      --border: #d1d1d6;
+      --text-primary: #1d1d1f;
+      --text-secondary: #86868b;
+      --text-tertiary: #aeaeb2;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --success: #34c759;
+      --warning: #ff9f0a;
+      --error: #ff3b30;
+      --selected-bg: #e8f4fd;
+      --selected-border: #0071e3;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-primary: #1d1d1f;
+        --bg-secondary: #2d2d2f;
+        --bg-tertiary: #3d3d3f;
+        --border: #424245;
+        --text-primary: #f5f5f7;
+        --text-secondary: #86868b;
+        --text-tertiary: #636366;
+        --accent: #0a84ff;
+        --accent-hover: #409cff;
+        --selected-bg: rgba(10, 132, 255, 0.15);
+        --selected-border: #0a84ff;
+      }
+    }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      line-height: 1.5;
+    }
+
+    /* ===== FRAME STRUCTURE ===== */
+    .brand { display: flex; align-items: center; min-width: 0; overflow: hidden; color: var(--text-secondary); line-height: 1; }
+    .brand a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; line-height: 1; }
+    .brand-copy { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; transform: translateY(-1px); }
+    .brand-logo { display: block; height: 1em; width: auto; max-width: 180px; flex-shrink: 0; filter: invert(1); }
+    @media (prefers-color-scheme: dark) {
+      .brand-logo { filter: none; }
+    }
+    .status { font-size: 0.7rem; color: var(--status-color, var(--success)); display: flex; align-items: center; gap: 0.4rem; justify-self: end; white-space: nowrap; line-height: 1; }
+    .status::before { content: ''; width: 6px; height: 6px; background: var(--status-color, var(--success)); border-radius: 50%; }
+
+    .main { flex: 1; overflow-y: auto; }
+    #frame-content { padding: 2rem; min-height: 100%; }
+
+    .header {
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      padding: 0.5rem 1.5rem;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+      min-height: 42px;
+    }
+    .header .brand { justify-self: start; width: 100%; font-size: 0.75rem; line-height: 1; }
+    .header .status { grid-column: 2; line-height: 1; }
+    .header span {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+    .header .selected-text {
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* ===== TYPOGRAPHY ===== */
+    h2 { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem; }
+    h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 0.25rem; }
+    .subtitle { color: var(--text-secondary); margin-bottom: 1.5rem; }
+    .section { margin-bottom: 2rem; }
+    .label { font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; }
+
+    /* ===== OPTIONS (for A/B/C choices) ===== */
+    .options { display: flex; flex-direction: column; gap: 0.75rem; }
+    .option {
+      background: var(--bg-secondary);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+    }
+    .option:hover { border-color: var(--accent); }
+    .option.selected { background: var(--selected-bg); border-color: var(--selected-border); }
+    .option .letter {
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      width: 1.75rem; height: 1.75rem;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: 0.85rem; flex-shrink: 0;
+    }
+    .option.selected .letter { background: var(--accent); color: white; }
+    .option .content { flex: 1; }
+    .option .content h3 { font-size: 0.95rem; margin-bottom: 0.15rem; }
+    .option .content p { color: var(--text-secondary); font-size: 0.85rem; margin: 0; }
+
+    /* ===== CARDS (for showing designs/mockups) ===== */
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    .card.selected { border-color: var(--selected-border); border-width: 2px; }
+    .card-image { background: var(--bg-tertiary); aspect-ratio: 16/10; display: flex; align-items: center; justify-content: center; }
+    .card-body { padding: 1rem; }
+    .card-body h3 { margin-bottom: 0.25rem; }
+    .card-body p { color: var(--text-secondary); font-size: 0.85rem; }
+
+    /* ===== MOCKUP CONTAINER ===== */
+    .mockup {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      margin-bottom: 1.5rem;
+    }
+    .mockup-header {
+      background: var(--bg-tertiary);
+      padding: 0.5rem 1rem;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .mockup-body { padding: 1.5rem; }
+
+    /* ===== SPLIT VIEW (side-by-side comparison) ===== */
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+
+    /* ===== PROS/CONS ===== */
+    .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+    .pros, .cons { background: var(--bg-secondary); border-radius: 8px; padding: 1rem; }
+    .pros h4 { color: var(--success); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .cons h4 { color: var(--error); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .pros ul, .cons ul { margin-left: 1.25rem; font-size: 0.85rem; color: var(--text-secondary); }
+    .pros li, .cons li { margin-bottom: 0.25rem; }
+
+    /* ===== PLACEHOLDER (for mockup areas) ===== */
+    .placeholder {
+      background: var(--bg-tertiary);
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: var(--text-tertiary);
+    }
+
+    /* ===== INLINE MOCKUP ELEMENTS ===== */
+    .mock-nav { background: var(--accent); color: white; padding: 0.75rem 1rem; display: flex; gap: 1.5rem; font-size: 0.9rem; }
+    .mock-sidebar { background: var(--bg-tertiary); padding: 1rem; min-width: 180px; }
+    .mock-content { padding: 1.5rem; flex: 1; }
+    .mock-button { background: var(--accent); color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.85rem; }
+    .mock-input { background: var(--bg-primary); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <!-- BRANDING -->
+    <div class="status">Connecting…</div>
+  </div>
+
+  <div class="main">
+    <div id="frame-content">
+      <style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Noto+Sans+SC:wght@500;700&family=Noto+Sans+KR:wght@500;700&display=swap');
+
+.sec { margin-bottom: 2.75rem; }
+.ui { font-family: 'Barlow Semi Condensed', 'Noto Sans SC', 'Noto Sans KR', sans-serif; }
+
+/* colourways */
+.ways { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: .75rem; }
+.way { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; padding: 14px 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 10px; transition: border-color .15s; }
+.way:hover { border-color: var(--accent); }
+.way.selected { border: 2px solid var(--selected-border); padding: 13px 9px 11px; }
+.way .nm { font-size: .9rem; font-weight: 600; text-align: center; line-height: 1.2; }
+.way .nm small { display: block; font-weight: 400; color: var(--text-secondary); font-size: .75rem; }
+.box { width: 134px; height: 228px; position: relative; }
+.dev { position: absolute; left: 0; top: 0; width: 224px; height: 380px; transform: scale(.6); transform-origin: top left; border-radius: 30px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 22px;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.06) 0 1px, transparent 1px 3px), linear-gradient(160deg, var(--b1), var(--b2) 55%, var(--b3));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 -2px 4px rgba(0,0,0,.2), 0 18px 30px -14px rgba(20,25,35,.5); }
+.scr { width: 192px; height: 184px; border-radius: 10px; padding: 8px; background: #181B20; }
+.panel { width: 100%; height: 100%; border-radius: 5px; padding: 10px 10px 8px; display: flex; flex-direction: column; align-items: center; background: linear-gradient(180deg, #E4E9ED, #D3DAE0); color: #18202C; }
+.mini { position: relative; width: 84px; height: 84px; margin-bottom: 8px; flex-shrink: 0; }
+.vin { position: absolute; inset: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: repeating-radial-gradient(circle, #121212 0 1px, #1f1f1f 1px 2px); animation: spin 1.8s linear infinite; }
+.vin b { width: 34px; height: 34px; border-radius: 50%; background: var(--acc); position: relative; }
+.vin b::after { content: ''; position: absolute; left: 15px; top: 15px; width: 4px; height: 4px; border-radius: 50%; background: #0a0a0a; }
+.sheen { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; background: conic-gradient(from 20deg, transparent 0 8%, rgba(255,255,255,.16) 13%, transparent 19%, transparent 58%, rgba(255,255,255,.12) 63%, transparent 69%); }
+.t { flex-shrink: 0; font-size: 13px; line-height: 1.15; font-weight: 600; }
+.a { flex-shrink: 0; font-size: 11px; line-height: 1.3; opacity: .7; }
+.bar { width: 100%; height: 3px; border-radius: 2px; margin-top: auto; background: rgba(24,32,44,.18); position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; border-radius: 2px; background: var(--acc); }
+.tm { flex-shrink: 0; width: 100%; display: flex; justify-content: space-between; font-size: 9px; margin-top: 3px; opacity: .65; }
+.wheel { width: 152px; height: 152px; border-radius: 50%; position: relative; flex-shrink: 0; background: linear-gradient(160deg, var(--w1), var(--w2)); box-shadow: inset 0 2px 5px rgba(0,0,0,.3), 0 1px 0 rgba(255,255,255,.35); color: var(--wt); font-weight: 600; text-shadow: 0 -1px 0 rgba(0,0,0,.3); }
+.wheel::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: repeating-conic-gradient(var(--wt) 0 1.7deg, transparent 1.7deg 6deg); opacity: .5;
+  -webkit-mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); }
+.wheel span { position: absolute; font-size: 15px; line-height: 1; }
+.wheel .n { top: 13px; left: 50%; transform: translateX(-50%); } .wheel .s { bottom: 13px; left: 50%; transform: translateX(-50%); }
+.wheel .w { left: 14px; top: 50%; transform: translateY(-50%); } .wheel .e { right: 14px; top: 50%; transform: translateY(-50%); }
+.hub { position: absolute; width: 56px; height: 56px; border-radius: 50%; left: 50%; top: 50%; transform: translate(-50%,-50%); background: linear-gradient(160deg, var(--h1), var(--h2)); box-shadow: 0 2px 4px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.5); }
+
+.steel   { --b1:#A3AEBC; --b2:#8592A3; --b3:#727F90; --w1:#7C899A; --w2:#66727F; --h1:#AEB8C5; --h2:#8C98A8; --wt:#EEF2F6; --acc:#2E5B88; }
+.titan   { --b1:#4C4E53; --b2:#36383C; --b3:#27282B; --w1:#25262A; --w2:#1A1B1E; --h1:#5A5C61; --h2:#3D3F43; --wt:#C9CCD1; --acc:#3A3D44; }
+.crimson { --b1:#BD3443; --b2:#9C1F2F; --b3:#7C1523; --w1:#86202D; --w2:#691621; --h1:#C84958; --h2:#992431; --wt:#FCE4E7; --acc:#A01E2F; }
+.jade    { --b1:#56A28D; --b2:#358270; --b3:#256655; --w1:#2D7060; --w2:#205545; --h1:#62AD98; --h2:#3A8572; --wt:#E2F4EE; --acc:#2A7462; }
+.gold    { --b1:#DDCAA6; --b2:#C7AF87; --b3:#B0966E; --w1:#B49B74; --w2:#98805C; --h1:#E6D5B6; --h2:#C4AC85; --wt:#FFF8EA; --acc:#8A6C3E; }
+.lotus   { --b1:#EFB8C6; --b2:#DC97AB; --b3:#C77C93; --w1:#CA869B; --w2:#B26B81; --h1:#F4C8D3; --h2:#DA9CAF; --wt:#FFF2F6; --acc:#B0526E; }
+.saffron { --b1:#F19A4F; --b2:#DE7731; --b3:#C35E22; --w1:#CB692B; --w2:#AA5320; --h1:#F6A866; --h2:#DB7A38; --wt:#FFF1E3; --acc:#B5521A; }
+
+/* records */
+.recs { display: flex; gap: 18px; justify-content: center; padding: 22px 12px; background: linear-gradient(180deg, #E4E9ED, #D3DAE0); }
+.rw { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rw p { font-family: 'Barlow Semi Condensed', 'Noto Sans SC', sans-serif; font-size: 12px; color: #3A4352; text-align: center; max-width: 140px; line-height: 1.25; }
+.big { position: relative; width: 132px; height: 132px; }
+.big .vin { background: repeating-radial-gradient(circle, #121212 0 1px, #222 1px 2px); animation-duration: 1.8s; }
+.lbl { width: 54px; height: 54px; border-radius: 50%; position: relative; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; }
+.lbl::after { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #0a0a0a; }
+.lbl.name { color: #fff; font: 700 7.5px/1.15 'Barlow Semi Condensed', 'Noto Sans SC', sans-serif; padding: 0 6px; }
+.lbl.name span { margin-top: -14px; }
+.lbl.mono { color: rgba(255,255,255,.95); font: 700 30px/1 'Noto Sans SC', 'Barlow Semi Condensed', sans-serif; }
+.lbl.mono span { transform: translateY(-1px); }
+.lbl svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pic { background-size: cover; background-position: center; }
+.pic::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: repeating-radial-gradient(circle, rgba(0,0,0,.12) 0 1px, transparent 1px 2.5px), radial-gradient(circle, transparent 0 10px, rgba(0,0,0,.25) 11px 12px, transparent 13px); }
+.pic::after { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #0a0a0a; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .vin { animation: none; } }
+</style>
+
+<div class="sec ui">
+  <h2>Anodized aluminium, seven colours</h2>
+  <p class="subtitle">All seven ship as choices in Settings. The record label and progress bar take a deeper shade of the body, and the screen stays light on every colour so text stays sharp. Click the one you want as the default.</p>
+  <div class="cards ways">
+    <div class="card way" data-choice="steel" onclick="toggleSelect(this)"><div class="box"><div class="dev steel"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Steel Blue<small>the original A</small></div></div>
+    <div class="card way" data-choice="titanium-black" onclick="toggleSelect(this)"><div class="box"><div class="dev titan"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Titanium Black<small>dark, near-graphite</small></div></div>
+    <div class="card way" data-choice="crimson-red" onclick="toggleSelect(this)"><div class="box"><div class="dev crimson"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Crimson Red<small>deep lacquer red</small></div></div>
+    <div class="card way" data-choice="jade-green" onclick="toggleSelect(this)"><div class="box"><div class="dev jade"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Jade Green<small>cool stone green</small></div></div>
+    <div class="card way" data-choice="champagne-gold" onclick="toggleSelect(this)"><div class="box"><div class="dev gold"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Champagne Gold<small>pale warm gold</small></div></div>
+    <div class="card way" data-choice="lotus-pink" onclick="toggleSelect(this)"><div class="box"><div class="dev lotus"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Lotus Pink<small>soft petal pink</small></div></div>
+    <div class="card way" data-choice="saffron-orange" onclick="toggleSelect(this)"><div class="box"><div class="dev saffron"><div class="scr"><div class="panel"><div class="mini"><div class="vin"><b></b></div><div class="sheen"></div></div><div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div><div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div></div></div><div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div></div></div><div class="nm">Saffron Orange<small>bright anodized orange</small></div></div>
+  </div>
+</div>
+
+<div class="sec ui">
+  <h2>Records for songs without a cover</h2>
+  <p class="subtitle">About 105 of your 142 songs have no cover, so this is the record you'll see most. Shown with two of your songs that have none.</p>
+  <div class="cards">
+    <div class="card" data-choice="label-name" onclick="toggleSelect(this)">
+      <div class="recs">
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl name" style="background:#3E73A8"><span>Không đáng<br>不值得</span></div></div><div class="sheen"></div></div></div>
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl name" style="background:#8E4A9E"><span>Lovey-Dovey</span></div></div><div class="sheen"></div></div></div>
+      </div>
+      <div class="card-body"><h3>A · A colour per song, title in the middle</h3><p>Each song gets its own colour, picked from its name, so the same song always looks the same. Easy to tell songs apart; the title is small.</p></div>
+    </div>
+    <div class="card" data-choice="label-monogram" onclick="toggleSelect(this)">
+      <div class="recs">
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl mono" style="background:#3E73A8"><span>不</span></div></div><div class="sheen"></div></div></div>
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl mono" style="background:#8E4A9E"><span>L</span></div></div><div class="sheen"></div></div></div>
+      </div>
+      <div class="card-body"><h3>B · One big character</h3><p>The song's colour plus its first character, large, like a monogram. Readable from across the room; the full title is only on the screen below the record.</p></div>
+    </div>
+    <div class="card" data-choice="label-printed" onclick="toggleSelect(this)">
+      <div class="recs">
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><defs><path id="ring1" d="M50,50 m-37,0 a37,37 0 1,1 74,0 a37,37 0 1,1 -74,0"/></defs><circle cx="50" cy="50" r="50" fill="#2E5B88"/><circle cx="50" cy="50" r="30" fill="none" stroke="rgba(255,255,255,.35)" stroke-width=".8"/><text fill="#fff" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, Noto Sans SC, sans-serif" letter-spacing=".6"><textPath href="#ring1">KHÔNG ĐÁNG · 不值得 ·</textPath></text><text x="50" y="66" fill="rgba(255,255,255,.8)" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">Mộng Phi Thuyền</text></svg></div></div><div class="sheen"></div></div></div>
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><defs><path id="ring2" d="M50,50 m-37,0 a37,37 0 1,1 74,0 a37,37 0 1,1 -74,0"/></defs><circle cx="50" cy="50" r="50" fill="#2E5B88"/><circle cx="50" cy="50" r="30" fill="none" stroke="rgba(255,255,255,.35)" stroke-width=".8"/><text fill="#fff" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, sans-serif" letter-spacing=".6"><textPath href="#ring2">LOVEY-DOVEY · LOVEY-DOVEY ·</textPath></text><text x="50" y="66" fill="rgba(255,255,255,.8)" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">T-Ara</text></svg></div></div><div class="sheen"></div></div></div>
+      </div>
+      <div class="card-body"><h3>C · A printed label in the player's colour</h3><p>Title printed around the rim, artist in the middle, like a real pressing. Matches whichever body colour you pick; songs share a colour, so the text does the telling apart.</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="sec ui">
+  <h2>Records for songs with a cover</h2>
+  <p class="subtitle">37 of your songs carry cover art. Shown with 飞鸟和蝉 (任然) and HARU HARU (BIGBANG).</p>
+  <div class="cards">
+    <div class="card" data-choice="cover-label" onclick="toggleSelect(this)">
+      <div class="recs">
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl" style="width:60px;height:60px;background:url(cover1.jpg) center/cover"></div></div><div class="sheen"></div></div></div>
+        <div class="rw"><div class="big"><div class="vin"><div class="lbl" style="width:60px;height:60px;background:url(cover2.jpg) center/cover"></div></div><div class="sheen"></div></div></div>
+      </div>
+      <div class="card-body"><h3>A · Cover as the label</h3><p>Art cropped round in the middle, black grooves around it. Looks like a normal record; the art is small.</p></div>
+    </div>
+    <div class="card" data-choice="picture-disc" onclick="toggleSelect(this)">
+      <div class="recs">
+        <div class="rw"><div class="big"><div class="vin pic" style="background-image:url(cover1.jpg)"></div><div class="sheen"></div></div></div>
+        <div class="rw"><div class="big"><div class="vin pic" style="background-image:url(cover2.jpg)"></div><div class="sheen"></div></div></div>
+      </div>
+      <div class="card-body"><h3>B · Picture disc</h3><p>The art printed across the whole record, grooves catching the light on top. Shows the art big, and it's a real kind of vinyl. Busy covers can look noisy while spinning.</p></div>
+    </div>
+  </div>
+</div>
+
+    </div>
+  </div>
+
+</body>
+</html>

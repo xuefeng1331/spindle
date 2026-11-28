@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Superpowers Brainstorming</title>
+  <style>
+    /*
+     * BRAINSTORM COMPANION FRAME TEMPLATE
+     *
+     * This template provides a consistent frame with:
+     * - OS-aware light/dark theming
+     * - Header branding and connection status
+     * - Scrollable main content area
+     * - CSS helpers for common UI patterns
+     *
+     * Content is injected via placeholder comment in #frame-content.
+     */
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+
+    /* ===== THEME VARIABLES ===== */
+    :root {
+      --bg-primary: #f5f5f7;
+      --bg-secondary: #ffffff;
+      --bg-tertiary: #e5e5e7;
+      --border: #d1d1d6;
+      --text-primary: #1d1d1f;
+      --text-secondary: #86868b;
+      --text-tertiary: #aeaeb2;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --success: #34c759;
+      --warning: #ff9f0a;
+      --error: #ff3b30;
+      --selected-bg: #e8f4fd;
+      --selected-border: #0071e3;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-primary: #1d1d1f;
+        --bg-secondary: #2d2d2f;
+        --bg-tertiary: #3d3d3f;
+        --border: #424245;
+        --text-primary: #f5f5f7;
+        --text-secondary: #86868b;
+        --text-tertiary: #636366;
+        --accent: #0a84ff;
+        --accent-hover: #409cff;
+        --selected-bg: rgba(10, 132, 255, 0.15);
+        --selected-border: #0a84ff;
+      }
+    }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      line-height: 1.5;
+    }
+
+    /* ===== FRAME STRUCTURE ===== */
+    .brand { display: flex; align-items: center; min-width: 0; overflow: hidden; color: var(--text-secondary); line-height: 1; }
+    .brand a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; line-height: 1; }
+    .brand-copy { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; transform: translateY(-1px); }
+    .brand-logo { display: block; height: 1em; width: auto; max-width: 180px; flex-shrink: 0; filter: invert(1); }
+    @media (prefers-color-scheme: dark) {
+      .brand-logo { filter: none; }
+    }
+    .status { font-size: 0.7rem; color: var(--status-color, var(--success)); display: flex; align-items: center; gap: 0.4rem; justify-self: end; white-space: nowrap; line-height: 1; }
+    .status::before { content: ''; width: 6px; height: 6px; background: var(--status-color, var(--success)); border-radius: 50%; }
+
+    .main { flex: 1; overflow-y: auto; }
+    #frame-content { padding: 2rem; min-height: 100%; }
+
+    .header {
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      padding: 0.5rem 1.5rem;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+      min-height: 42px;
+    }
+    .header .brand { justify-self: start; width: 100%; font-size: 0.75rem; line-height: 1; }
+    .header .status { grid-column: 2; line-height: 1; }
+    .header span {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+    .header .selected-text {
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* ===== TYPOGRAPHY ===== */
+    h2 { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem; }
+    h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 0.25rem; }
+    .subtitle { color: var(--text-secondary); margin-bottom: 1.5rem; }
+    .section { margin-bottom: 2rem; }
+    .label { font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; }
+
+    /* ===== OPTIONS (for A/B/C choices) ===== */
+    .options { display: flex; flex-direction: column; gap: 0.75rem; }
+    .option {
+      background: var(--bg-secondary);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+    }
+    .option:hover { border-color: var(--accent); }
+    .option.selected { background: var(--selected-bg); border-color: var(--selected-border); }
+    .option .letter {
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      width: 1.75rem; height: 1.75rem;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: 0.85rem; flex-shrink: 0;
+    }
+    .option.selected .letter { background: var(--accent); color: white; }
+    .option .content { flex: 1; }
+    .option .content h3 { font-size: 0.95rem; margin-bottom: 0.15rem; }
+    .option .content p { color: var(--text-secondary); font-size: 0.85rem; margin: 0; }
+
+    /* ===== CARDS (for showing designs/mockups) ===== */
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    .card.selected { border-color: var(--selected-border); border-width: 2px; }
+    .card-image { background: var(--bg-tertiary); aspect-ratio: 16/10; display: flex; align-items: center; justify-content: center; }
+    .card-body { padding: 1rem; }
+    .card-body h3 { margin-bottom: 0.25rem; }
+    .card-body p { color: var(--text-secondary); font-size: 0.85rem; }
+
+    /* ===== MOCKUP CONTAINER ===== */
+    .mockup {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      margin-bottom: 1.5rem;
+    }
+    .mockup-header {
+      background: var(--bg-tertiary);
+      padding: 0.5rem 1rem;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .mockup-body { padding: 1.5rem; }
+
+    /* ===== SPLIT VIEW (side-by-side comparison) ===== */
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+
+    /* ===== PROS/CONS ===== */
+    .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+    .pros, .cons { background: var(--bg-secondary); border-radius: 8px; padding: 1rem; }
+    .pros h4 { color: var(--success); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .cons h4 { color: var(--error); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .pros ul, .cons ul { margin-left: 1.25rem; font-size: 0.85rem; color: var(--text-secondary); }
+    .pros li, .cons li { margin-bottom: 0.25rem; }
+
+    /* ===== PLACEHOLDER (for mockup areas) ===== */
+    .placeholder {
+      background: var(--bg-tertiary);
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: var(--text-tertiary);
+    }
+
+    /* ===== INLINE MOCKUP ELEMENTS ===== */
+    .mock-nav { background: var(--accent); color: white; padding: 0.75rem 1rem; display: flex; gap: 1.5rem; font-size: 0.9rem; }
+    .mock-sidebar { background: var(--bg-tertiary); padding: 1rem; min-width: 180px; }
+    .mock-content { padding: 1.5rem; flex: 1; }
+    .mock-button { background: var(--accent); color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.85rem; }
+    .mock-input { background: var(--bg-primary); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <!-- BRANDING -->
+    <div class="status">Connecting…</div>
+  </div>
+
+  <div class="main">
+    <div id="frame-content">
+      <style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Noto+Sans+SC:wght@500;700&family=Noto+Sans+KR:wght@500;700&display=swap');
+
+.ui { font-family: 'Barlow Semi Condensed', 'Noto Sans SC', 'Noto Sans KR', sans-serif; }
+.sec { margin-bottom: 2.75rem; }
+.stage { display: flex; gap: 28px; justify-content: center; align-items: flex-start; padding: 28px 16px; background: #C7CBD2; flex-wrap: wrap; }
+.cap { font-size: 12px; color: #2B3038; text-align: center; margin-top: 10px; }
+
+.quartz  { --b1:#F8F8F5; --b2:#ECECE8; --b3:#DCDCD7; --w1:#E6E6E2; --w2:#D2D2CD; --h1:#FBFBF9; --h2:#E4E4E0; --wt:#3A3D44; --acc:#2C2F35; --lab:#F4F3EF; --labt:#1A1C20; --brush: rgba(0,0,0,.022); --ts: 0 1px 0 rgba(255,255,255,.75); }
+.crimson { --b1:#BD3443; --b2:#9C1F2F; --b3:#7C1523; --w1:#86202D; --w2:#691621; --h1:#C84958; --h2:#992431; --wt:#FCE4E7; --acc:#A01E2F; --lab:#A01E2F; --labt:#fff; --brush: rgba(255,255,255,.06); --ts: 0 -1px 0 rgba(0,0,0,.3); }
+
+.body { border-radius: 30px; padding: 16px; display: flex; gap: 16px;
+  background: repeating-linear-gradient(90deg, var(--brush) 0 1px, transparent 1px 3px), linear-gradient(160deg, var(--b1), var(--b2) 55%, var(--b3));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), inset 0 0 0 1px rgba(0,0,0,.06), inset 0 -2px 4px rgba(0,0,0,.12), 0 18px 30px -14px rgba(20,25,35,.5); }
+.col { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.scr { border-radius: 10px; padding: 8px; background: #181B20; flex-shrink: 0; }
+.panel { width: 100%; height: 100%; border-radius: 5px; background: linear-gradient(180deg, #E8ECEF, #D6DCE1); color: #18202C; overflow: hidden; }
+.np { padding: 10px 10px 8px; display: flex; flex-direction: column; align-items: center; }
+.rec { position: relative; flex-shrink: 0; }
+.vin { position: absolute; inset: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: repeating-radial-gradient(circle, #121212 0 1px, #222 1px 2px); animation: spin 1.8s linear infinite; }
+.sheen { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; background: conic-gradient(from 20deg, transparent 0 8%, rgba(255,255,255,.16) 13%, transparent 19%, transparent 58%, rgba(255,255,255,.12) 63%, transparent 69%); }
+.lbl { width: 44%; height: 44%; border-radius: 50%; position: relative; overflow: hidden; }
+.lbl svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lbl.cov { background-size: cover; background-position: center; }
+.lbl.cov::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #0a0a0a; }
+.t { flex-shrink: 0; font-size: 13px; line-height: 1.15; font-weight: 600; margin-top: 8px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a { flex-shrink: 0; font-size: 11px; line-height: 1.3; opacity: .7; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { width: 100%; height: 3px; border-radius: 2px; margin-top: auto; background: rgba(24,32,44,.16); position: relative; flex-shrink: 0; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; border-radius: 2px; background: var(--acc); }
+.tm { flex-shrink: 0; width: 100%; display: flex; justify-content: space-between; font-size: 9px; margin-top: 3px; opacity: .65; font-variant-numeric: tabular-nums; }
+.wheel { width: 152px; height: 152px; border-radius: 50%; position: relative; flex-shrink: 0; background: linear-gradient(160deg, var(--w1), var(--w2)); box-shadow: inset 0 2px 5px rgba(0,0,0,.18), 0 1px 0 rgba(255,255,255,.5); color: var(--wt); font-weight: 600; text-shadow: var(--ts); }
+.wheel::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: repeating-conic-gradient(var(--wt) 0 1.7deg, transparent 1.7deg 6deg); opacity: .45;
+  -webkit-mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); }
+.wheel span { position: absolute; font-size: 15px; line-height: 1; }
+.wheel .n { top: 13px; left: 50%; transform: translateX(-50%); } .wheel .s { bottom: 13px; left: 50%; transform: translateX(-50%); }
+.wheel .w { left: 14px; top: 50%; transform: translateY(-50%); } .wheel .e { right: 14px; top: 50%; transform: translateY(-50%); }
+.hub { position: absolute; width: 56px; height: 56px; border-radius: 50%; left: 50%; top: 50%; transform: translate(-50%,-50%); background: linear-gradient(160deg, var(--h1), var(--h2)); box-shadow: 0 2px 4px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.8); }
+
+/* library screen */
+.lib { display: flex; flex-direction: column; height: 100%; font-size: 12px; }
+.search { margin: 9px 9px 6px; padding: 5px 8px; border-radius: 4px; background: rgba(255,255,255,.7); box-shadow: inset 0 0 0 1px rgba(24,32,44,.15); color: rgba(24,32,44,.5); display: flex; gap: 6px; align-items: center; }
+.libbody { display: flex; flex: 1; min-height: 0; }
+.side { width: 112px; padding: 2px 0 0 9px; flex-shrink: 0; border-right: 1px solid rgba(24,32,44,.12); }
+.side h4 { font-size: 10.5px; font-weight: 600; opacity: .55; margin: 6px 0 3px; }
+.side div { display: flex; justify-content: space-between; padding: 2px 8px 2px 6px; border-radius: 3px; margin-right: 6px; }
+.side div em { font-style: normal; opacity: .5; font-variant-numeric: tabular-nums; }
+.side .on { background: rgba(24,32,44,.1); font-weight: 600; }
+.side .add { opacity: .6; }
+.songs { flex: 1; min-width: 0; overflow: hidden; }
+.row { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: center; padding: 3.5px 10px 3.5px 8px; }
+.row b { font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row small { display: block; font-size: 10.5px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+.row .d { font-size: 10.5px; opacity: .6; font-variant-numeric: tabular-nums; }
+.row.sel { background: var(--acc); color: #fff; }
+.row.sel small, .row.sel .d { opacity: .75; }
+.row.play b { font-weight: 700; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: repeating-radial-gradient(circle, #121212 0 1px, #2a2a2a 1px 2px); position: relative; animation: spin 1.8s linear infinite; }
+.dot::after { content: ''; position: absolute; inset: 3.5px; border-radius: 50%; background: var(--lab); }
+.chips { display: flex; gap: 5px; padding: 0 9px 5px; flex-wrap: nowrap; }
+.chips span { padding: 1px 7px; border-radius: 9px; font-size: 10.5px; box-shadow: inset 0 0 0 1px rgba(24,32,44,.18); white-space: nowrap; }
+.chips .on { background: var(--acc); color: #fff; box-shadow: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .vin, .dot { animation: none; } }
+</style>
+
+<svg width="0" height="0" style="position:absolute"><defs><path id="ring" d="M50,50 m-37,0 a37,37 0 1,1 74,0 a37,37 0 1,1 -74,0"/></defs></svg>
+
+<div class="sec ui">
+  <h2>Quartz White, the new default</h2>
+  <p class="subtitle">On Quartz White the printed label turns white with black type, like a promo pressing. On every other colour it takes that colour with white type (Crimson shown for comparison). A song with a cover uses the cover as its label.</p>
+  <div class="stage">
+    <div>
+      <div class="body quartz"><div class="col">
+        <div class="scr" style="width:192px;height:200px"><div class="panel np" style="height:100%">
+          <div class="rec" style="width:104px;height:104px"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var(--lab)"/><circle cx="50" cy="50" r="30" fill="none" stroke="var(--labt)" stroke-opacity=".3" stroke-width=".8"/><text fill="var(--labt)" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, Noto Sans SC, sans-serif" letter-spacing=".6"><textPath href="#ring">KHÔNG ĐÁNG · 不值得 ·</textPath></text><text x="50" y="66" fill="var(--labt)" fill-opacity=".75" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">Mộng Phi Thuyền</text><circle cx="50" cy="50" r="4" fill="#0a0a0a"/></svg></div></div><div class="sheen"></div></div>
+          <div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div>
+          <div class="bar"><i></i></div><div class="tm"><span>1:25</span><span>-3:10</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div></div>
+      <div class="cap">No cover: printed label</div>
+    </div>
+    <div>
+      <div class="body quartz"><div class="col">
+        <div class="scr" style="width:192px;height:200px"><div class="panel np" style="height:100%">
+          <div class="rec" style="width:104px;height:104px"><div class="vin"><div class="lbl cov" style="background-image:url(cover3.jpg)"></div></div><div class="sheen"></div></div>
+          <div class="t">Jumping Machine (跳楼机)</div><div class="a">&nbsp;</div>
+          <div class="bar"><i style="width:58%"></i></div><div class="tm"><span>1:57</span><span>-1:24</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div></div>
+      <div class="cap">With a cover: cover as label</div>
+    </div>
+    <div>
+      <div class="body crimson"><div class="col">
+        <div class="scr" style="width:192px;height:200px"><div class="panel np" style="height:100%">
+          <div class="rec" style="width:104px;height:104px"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var(--lab)"/><circle cx="50" cy="50" r="30" fill="none" stroke="var(--labt)" stroke-opacity=".35" stroke-width=".8"/><text fill="var(--labt)" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, Noto Sans SC, sans-serif" letter-spacing=".6"><textPath href="#ring">KHÔNG ĐÁNG · 不值得 ·</textPath></text><text x="50" y="66" fill="var(--labt)" fill-opacity=".8" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">Mộng Phi Thuyền</text><circle cx="50" cy="50" r="4" fill="#0a0a0a"/></svg></div></div><div class="sheen"></div></div>
+          <div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div>
+          <div class="bar"><i></i></div><div class="tm"><span>1:25</span><span>-3:10</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div></div>
+      <div class="cap">Same song on Crimson Red</div>
+    </div>
+  </div>
+</div>
+
+<div class="sec ui">
+  <h2>What should "expand to full library" look like?</h2>
+  <p class="subtitle">Your library is five folders: china, kpop, muzik, Soundcloud and Nhạc của Ron (142 songs). Titles are cleaned for display: YouTube IDs, "Official MV" and similar tails dropped, and "Title - Artist" split into two lines. The wheel moves the dark selection bar in both.</p>
+  <div class="cards" style="grid-template-columns: 1fr">
+
+    <div class="card" data-choice="side-panel" onclick="toggleSelect(this)">
+      <div class="stage">
+        <div class="body quartz">
+          <div class="scr" style="width:440px;height:374px"><div class="panel">
+            <div class="lib">
+              <div class="search">⌕ <span>Search 142 songs</span></div>
+              <div class="libbody">
+                <div class="side">
+                  <h4>Folders</h4>
+                  <div class="on">china <em>26</em></div><div>kpop <em>11</em></div><div>muzik <em>77</em></div><div>Soundcloud <em>21</em></div><div>Nhạc của Ron <em>7</em></div>
+                  <h4>Playlists</h4>
+                  <div class="add">+ New playlist</div>
+                </div>
+                <div class="songs">
+                  <div class="row"><span></span><span><b>Đảo không người (無人之島)</b><small>任然</small></span><span class="d">4:45</span></div>
+                  <div class="row"><span></span><span><b>Dòng thác thời gian (时光洪流)</b><small>程响</small></span><span class="d">4:09</span></div>
+                  <div class="row"><span></span><span><b>Jumping Machine (跳楼机)</b><small>&nbsp;</small></span><span class="d">3:21</span></div>
+                  <div class="row play"><span class="dot"></span><span><b>Không đáng (不值得)</b><small>Mộng Phi Thuyền</small></span><span class="d">4:35</span></div>
+                  <div class="row sel"><span></span><span><b>Không thể nói (不可说)</b><small>Tô Vận Oánh</small></span><span class="d">4:00</span></div>
+                  <div class="row"><span></span><span><b>Lan Đình Tự (兰亭序)</b><small>Châu Kiệt Luân</small></span><span class="d">4:02</span></div>
+                  <div class="row"><span></span><span><b>Nổi gió rồi</b><small>Châu Thâm</small></span><span class="d">5:12</span></div>
+                  <div class="row"><span></span><span><b>Phu Quang (浮光)</b><small>Chau Tham</small></span><span class="d">4:32</span></div>
+                </div>
+              </div>
+            </div>
+          </div></div>
+          <div class="col">
+            <div class="scr" style="width:192px;height:200px"><div class="panel np" style="height:100%">
+              <div class="rec" style="width:104px;height:104px"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var(--lab)"/><circle cx="50" cy="50" r="30" fill="none" stroke="var(--labt)" stroke-opacity=".3" stroke-width=".8"/><text fill="var(--labt)" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, Noto Sans SC, sans-serif" letter-spacing=".6"><textPath href="#ring">KHÔNG ĐÁNG · 不值得 ·</textPath></text><text x="50" y="66" fill="var(--labt)" fill-opacity=".75" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">Mộng Phi Thuyền</text><circle cx="50" cy="50" r="4" fill="#0a0a0a"/></svg></div></div><div class="sheen"></div></div>
+              <div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div>
+              <div class="bar"><i></i></div><div class="tm"><span>1:25</span><span>-3:10</span></div>
+            </div></div>
+            <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="card-body"><h3>A · The body grows a second screen (my pick)</h3><p>The pocket player stays exactly as it is; the aluminium body widens to the left and a library screen appears beside it. Collapse it and you're back to the pocket player. One object, same wheel, nothing to relearn.</p></div>
+    </div>
+
+    <div class="card" data-choice="big-screen" onclick="toggleSelect(this)">
+      <div class="stage">
+        <div class="body quartz" style="padding:16px 16px 18px"><div class="col">
+          <div class="scr" style="width:500px;height:286px"><div class="panel" style="display:flex">
+            <div class="np" style="width:168px;flex-shrink:0;border-right:1px solid rgba(24,32,44,.12)">
+              <div class="rec" style="width:116px;height:116px;margin-top:8px"><div class="vin"><div class="lbl"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var(--lab)"/><circle cx="50" cy="50" r="30" fill="none" stroke="var(--labt)" stroke-opacity=".3" stroke-width=".8"/><text fill="var(--labt)" font-size="11" font-weight="700" font-family="Barlow Semi Condensed, Noto Sans SC, sans-serif" letter-spacing=".6"><textPath href="#ring">KHÔNG ĐÁNG · 不值得 ·</textPath></text><text x="50" y="66" fill="var(--labt)" fill-opacity=".75" font-size="7.5" text-anchor="middle" font-family="Barlow Semi Condensed, sans-serif">Mộng Phi Thuyền</text><circle cx="50" cy="50" r="4" fill="#0a0a0a"/></svg></div></div><div class="sheen"></div></div>
+              <div class="t">Không đáng (不值得)</div><div class="a">Mộng Phi Thuyền</div>
+              <div class="bar"><i></i></div><div class="tm"><span>1:25</span><span>-3:10</span></div>
+            </div>
+            <div class="lib" style="flex:1;min-width:0">
+              <div class="search">⌕ <span>Search 142 songs</span></div>
+              <div class="chips"><span class="on">china</span><span>kpop</span><span>muzik</span><span>Soundcloud</span><span>Nhạc của Ron</span><span>+</span></div>
+              <div class="songs">
+                <div class="row"><span></span><span><b>Dòng thác thời gian (时光洪流)</b><small>程响</small></span><span class="d">4:09</span></div>
+                <div class="row"><span></span><span><b>Jumping Machine (跳楼机)</b><small>&nbsp;</small></span><span class="d">3:21</span></div>
+                <div class="row play"><span class="dot"></span><span><b>Không đáng (不值得)</b><small>Mộng Phi Thuyền</small></span><span class="d">4:35</span></div>
+                <div class="row sel"><span></span><span><b>Không thể nói (不可说)</b><small>Tô Vận Oánh</small></span><span class="d">4:00</span></div>
+                <div class="row"><span></span><span><b>Lan Đình Tự (兰亭序)</b><small>Châu Kiệt Luân</small></span><span class="d">4:02</span></div>
+                <div class="row"><span></span><span><b>Nổi gió rồi</b><small>Châu Thâm</small></span><span class="d">5:12</span></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+        </div></div>
+      </div>
+      <div class="card-body"><h3>B · One big screen over the wheel</h3><p>The player itself gets bigger: a wide screen with the record and the list side by side, the wheel still centred below. Feels more like one big device; folders and playlists become a row of tabs, and the window gets tall.</p></div>
+    </div>
+
+  </div>
+</div>
+
+    </div>
+  </div>
+
+</body>
+</html>

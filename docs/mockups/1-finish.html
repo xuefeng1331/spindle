@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Superpowers Brainstorming</title>
+  <style>
+    /*
+     * BRAINSTORM COMPANION FRAME TEMPLATE
+     *
+     * This template provides a consistent frame with:
+     * - OS-aware light/dark theming
+     * - Header branding and connection status
+     * - Scrollable main content area
+     * - CSS helpers for common UI patterns
+     *
+     * Content is injected via placeholder comment in #frame-content.
+     */
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+
+    /* ===== THEME VARIABLES ===== */
+    :root {
+      --bg-primary: #f5f5f7;
+      --bg-secondary: #ffffff;
+      --bg-tertiary: #e5e5e7;
+      --border: #d1d1d6;
+      --text-primary: #1d1d1f;
+      --text-secondary: #86868b;
+      --text-tertiary: #aeaeb2;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --success: #34c759;
+      --warning: #ff9f0a;
+      --error: #ff3b30;
+      --selected-bg: #e8f4fd;
+      --selected-border: #0071e3;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-primary: #1d1d1f;
+        --bg-secondary: #2d2d2f;
+        --bg-tertiary: #3d3d3f;
+        --border: #424245;
+        --text-primary: #f5f5f7;
+        --text-secondary: #86868b;
+        --text-tertiary: #636366;
+        --accent: #0a84ff;
+        --accent-hover: #409cff;
+        --selected-bg: rgba(10, 132, 255, 0.15);
+        --selected-border: #0a84ff;
+      }
+    }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      line-height: 1.5;
+    }
+
+    /* ===== FRAME STRUCTURE ===== */
+    .brand { display: flex; align-items: center; min-width: 0; overflow: hidden; color: var(--text-secondary); line-height: 1; }
+    .brand a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; line-height: 1; }
+    .brand-copy { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; transform: translateY(-1px); }
+    .brand-logo { display: block; height: 1em; width: auto; max-width: 180px; flex-shrink: 0; filter: invert(1); }
+    @media (prefers-color-scheme: dark) {
+      .brand-logo { filter: none; }
+    }
+    .status { font-size: 0.7rem; color: var(--status-color, var(--success)); display: flex; align-items: center; gap: 0.4rem; justify-self: end; white-space: nowrap; line-height: 1; }
+    .status::before { content: ''; width: 6px; height: 6px; background: var(--status-color, var(--success)); border-radius: 50%; }
+
+    .main { flex: 1; overflow-y: auto; }
+    #frame-content { padding: 2rem; min-height: 100%; }
+
+    .header {
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      padding: 0.5rem 1.5rem;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+      min-height: 42px;
+    }
+    .header .brand { justify-self: start; width: 100%; font-size: 0.75rem; line-height: 1; }
+    .header .status { grid-column: 2; line-height: 1; }
+    .header span {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+    .header .selected-text {
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* ===== TYPOGRAPHY ===== */
+    h2 { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem; }
+    h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 0.25rem; }
+    .subtitle { color: var(--text-secondary); margin-bottom: 1.5rem; }
+    .section { margin-bottom: 2rem; }
+    .label { font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; }
+
+    /* ===== OPTIONS (for A/B/C choices) ===== */
+    .options { display: flex; flex-direction: column; gap: 0.75rem; }
+    .option {
+      background: var(--bg-secondary);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+    }
+    .option:hover { border-color: var(--accent); }
+    .option.selected { background: var(--selected-bg); border-color: var(--selected-border); }
+    .option .letter {
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      width: 1.75rem; height: 1.75rem;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: 0.85rem; flex-shrink: 0;
+    }
+    .option.selected .letter { background: var(--accent); color: white; }
+    .option .content { flex: 1; }
+    .option .content h3 { font-size: 0.95rem; margin-bottom: 0.15rem; }
+    .option .content p { color: var(--text-secondary); font-size: 0.85rem; margin: 0; }
+
+    /* ===== CARDS (for showing designs/mockups) ===== */
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    .card.selected { border-color: var(--selected-border); border-width: 2px; }
+    .card-image { background: var(--bg-tertiary); aspect-ratio: 16/10; display: flex; align-items: center; justify-content: center; }
+    .card-body { padding: 1rem; }
+    .card-body h3 { margin-bottom: 0.25rem; }
+    .card-body p { color: var(--text-secondary); font-size: 0.85rem; }
+
+    /* ===== MOCKUP CONTAINER ===== */
+    .mockup {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      margin-bottom: 1.5rem;
+    }
+    .mockup-header {
+      background: var(--bg-tertiary);
+      padding: 0.5rem 1rem;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .mockup-body { padding: 1.5rem; }
+
+    /* ===== SPLIT VIEW (side-by-side comparison) ===== */
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+
+    /* ===== PROS/CONS ===== */
+    .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+    .pros, .cons { background: var(--bg-secondary); border-radius: 8px; padding: 1rem; }
+    .pros h4 { color: var(--success); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .cons h4 { color: var(--error); font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .pros ul, .cons ul { margin-left: 1.25rem; font-size: 0.85rem; color: var(--text-secondary); }
+    .pros li, .cons li { margin-bottom: 0.25rem; }
+
+    /* ===== PLACEHOLDER (for mockup areas) ===== */
+    .placeholder {
+      background: var(--bg-tertiary);
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: var(--text-tertiary);
+    }
+
+    /* ===== INLINE MOCKUP ELEMENTS ===== */
+    .mock-nav { background: var(--accent); color: white; padding: 0.75rem 1rem; display: flex; gap: 1.5rem; font-size: 0.9rem; }
+    .mock-sidebar { background: var(--bg-tertiary); padding: 1rem; min-width: 180px; }
+    .mock-content { padding: 1.5rem; flex: 1; }
+    .mock-button { background: var(--accent); color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.85rem; }
+    .mock-input { background: var(--bg-primary); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <!-- BRANDING -->
+    <div class="status">Connecting…</div>
+  </div>
+
+  <div class="main">
+    <div id="frame-content">
+      <style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&family=Chakra+Petch:wght@500;600&family=Bodoni+Moda:opsz,wght@6..96,500;6..96,600&family=Noto+Sans+SC:wght@500;700&family=Noto+Sans+KR:wght@500;700&display=swap');
+
+.stage { aspect-ratio: auto; height: 440px; background: var(--bg-tertiary); }
+.dev { position: relative; width: 224px; height: 380px; border-radius: 30px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.scr { width: 192px; height: 184px; border-radius: 10px; padding: 8px; position: relative; overflow: hidden; }
+.panel { width: 100%; height: 100%; border-radius: 5px; padding: 10px 10px 8px; display: flex; flex-direction: column; align-items: center; }
+.recwrap { position: relative; width: 84px; height: 84px; margin-bottom: 8px; flex-shrink: 0; }
+.rec { position: absolute; inset: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; animation: spin 1.8s linear infinite; }
+.sheen { position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 20deg, transparent 0 8%, rgba(255,255,255,.16) 13%, transparent 19%, transparent 58%, rgba(255,255,255,.12) 63%, transparent 69%); }
+.lab { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; position: relative; font-size: 9px; line-height: 1; }
+.lab::after { content: ''; position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #0a0a0a; }
+.t { flex-shrink: 0; font-size: 13px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.a { flex-shrink: 0; font-size: 11px; line-height: 1.3; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bar { width: 100%; height: 3px; border-radius: 2px; margin-top: auto; position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; border-radius: 2px; }
+.tm { flex-shrink: 0; width: 100%; display: flex; justify-content: space-between; font-size: 9px; margin-top: 3px; opacity: .65; font-variant-numeric: tabular-nums; }
+.wheel { width: 152px; height: 152px; border-radius: 50%; position: relative; flex-shrink: 0; }
+.wheel span { position: absolute; font-size: 15px; line-height: 1; z-index: 1; }
+.wheel::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: repeating-conic-gradient(var(--dot) 0 1.7deg, transparent 1.7deg 6deg); -webkit-mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); mask: radial-gradient(circle, transparent 0 67px, #000 67.5px 71px, transparent 71.5px); }
+.wheel .n { top: 13px; left: 50%; transform: translateX(-50%); }
+.wheel .s { bottom: 13px; left: 50%; transform: translateX(-50%); }
+.wheel .w { left: 14px; top: 50%; transform: translateY(-50%); }
+.wheel .e { right: 14px; top: 50%; transform: translateY(-50%); }
+.hub { position: absolute; width: 56px; height: 56px; border-radius: 50%; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rec { animation: none; } }
+
+/* A: anodized aluminium */
+.al { background: repeating-linear-gradient(90deg, rgba(255,255,255,.06) 0 1px, transparent 1px 3px), linear-gradient(160deg, #A3AEBC, #8592A3 55%, #727F90);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -2px 4px rgba(0,0,0,.18), 0 18px 30px -14px rgba(20,30,45,.55); font-family: 'Barlow Semi Condensed', 'Noto Sans SC', 'Noto Sans KR', sans-serif; }
+.al .scr { background: #181B20; }
+.al .panel { background: linear-gradient(180deg, #E4E9ED, #D3DAE0); color: #18202C; }
+.al .rec { background: repeating-radial-gradient(circle, #121212 0 1px, #1f1f1f 1px 2px); }
+.al .lab { background: #3E73A8; color: #fff; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; }
+.al .bar { background: rgba(24,32,44,.18); } .al .bar i { background: #2E5B88; }
+.al .wheel { --dot: rgba(238,242,246,.55); background: linear-gradient(160deg, #7C899A, #66727F); box-shadow: inset 0 2px 5px rgba(0,0,0,.3), 0 1px 0 rgba(255,255,255,.4); color: #EEF2F6; text-shadow: 0 -1px 0 rgba(0,0,0,.35); font-weight: 600; }
+.al .hub { background: linear-gradient(160deg, #AEB8C5, #8C98A8); box-shadow: 0 2px 4px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.6); }
+
+/* B: smoked translucent polycarbonate */
+.pc { background:
+    linear-gradient(90deg, transparent 0 46%, rgba(255,214,120,.22) 46% 47%, transparent 47%) ,
+    linear-gradient(0deg, transparent 0 62%, rgba(255,214,120,.18) 62% 62.6%, transparent 62.6%),
+    radial-gradient(circle at 78% 70%, rgba(255,214,120,.25) 0 3px, transparent 4px),
+    radial-gradient(circle at 22% 84%, rgba(255,214,120,.25) 0 3px, transparent 4px),
+    linear-gradient(165deg, rgba(126,72,168,.82), rgba(84,40,120,.88));
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.25), inset 0 14px 24px -10px rgba(255,255,255,.3), 0 18px 30px -14px rgba(60,20,90,.6); font-family: 'Chakra Petch', 'Noto Sans SC', 'Noto Sans KR', sans-serif; }
+.pc::before { content: ''; position: absolute; left: 34px; right: 34px; bottom: 30px; height: 120px; border: 1px dashed rgba(255,214,120,.25); border-radius: 8px; pointer-events: none; }
+.pc .scr { background: rgba(10,6,16,.9); }
+.pc .panel { background: #120B1C; color: #F6EEFF; }
+.pc .rec { background: repeating-radial-gradient(circle, rgba(0,0,0,.18) 0 1px, transparent 1px 2.5px), radial-gradient(circle at 35% 30%, #FF7A59, #D8304A 55%, #8E1838); }
+.pc .lab { background: #F7F1FF; color: #5A2A86; font-family: 'Noto Sans KR', sans-serif; font-weight: 700; font-size: 8px; }
+.pc .bar { background: rgba(246,238,255,.18); } .pc .bar i { background: #FF8FCF; }
+.pc .wheel { --dot: rgba(126,72,168,.55); background: rgba(255,255,255,.78); box-shadow: inset 0 1px 6px rgba(80,40,120,.35), 0 0 0 1px rgba(255,255,255,.4); color: #4B2270; font-weight: 600; }
+.pc .hub { background: rgba(126,72,168,.85); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.35), inset 0 6px 10px -4px rgba(255,255,255,.35); }
+
+/* C: walnut and brass */
+.wd { background: repeating-linear-gradient(96deg, rgba(0,0,0,.09) 0 2px, transparent 2px 7px, rgba(255,230,200,.04) 7px 8px, transparent 8px 13px),
+    linear-gradient(100deg, #5C3B27, #714832 28%, #4F3121 52%, #6B442E 78%, #573723);
+  box-shadow: inset 0 1px 0 rgba(255,225,190,.25), 0 18px 30px -14px rgba(40,20,10,.65); font-family: 'Bodoni Moda', 'Noto Sans SC', 'Noto Sans KR', serif; }
+.wd .scr { background: linear-gradient(160deg, #C9A66B, #9C7843 50%, #B8955C); }
+.wd .panel { background: #1C1713; color: #EFE5D0; }
+.wd .rec { background: repeating-radial-gradient(circle, #101010 0 1px, #1d1b19 1px 2px); }
+.wd .lab { background: radial-gradient(circle, #F1E7D2 0 52%, #B23A2E 53% 60%, #F1E7D2 61%); color: #3A2A1C; font-family: 'Noto Sans SC', serif; font-weight: 700; font-size: 7px; }
+.wd .bar { background: rgba(239,229,208,.18); } .wd .bar i { background: #C9A66B; }
+.wd .wheel { --dot: rgba(74,52,35,.5); background: linear-gradient(160deg, #EFE6D3, #DCCFB4); box-shadow: inset 0 2px 5px rgba(60,40,20,.28), 0 1px 0 rgba(255,235,210,.3); color: #4A3423; font-weight: 600; }
+.wd .hub { background: linear-gradient(160deg, #CDAA6E, #9B7742); box-shadow: 0 2px 4px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,240,210,.5); }
+</style>
+
+<h2>What should the player be made of?</h2>
+<p class="subtitle">Same layout three times: a spinning record on the screen, and below it a click wheel edged with turntable strobe dots, which turn as you scroll. These are real songs from your library. Two of them have no cover, so their record gets a generated label. Click the one that feels right. You can also mix them ("A's body with C's screen").</p>
+
+<div class="cards">
+  <div class="card" data-choice="aluminium" onclick="toggleSelect(this)">
+    <div class="card-image stage">
+      <div class="dev al">
+        <div class="scr"><div class="panel">
+          <div class="recwrap"><div class="rec"><div class="lab">不值得</div></div><div class="sheen"></div></div>
+          <div class="t">Không đáng (不值得)</div>
+          <div class="a">Mộng Phi Thuyền · 梦飞船</div>
+          <div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-2:46</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A · Anodized aluminium</h3>
+      <p>Brushed blue-grey metal with a light, high-contrast screen and engraved wheel symbols. Cool, precise, like a tool. Generated labels are a solid colour with the song's first words.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="translucent" onclick="toggleSelect(this)">
+    <div class="card-image stage">
+      <div class="dev pc">
+        <div class="scr"><div class="panel">
+          <div class="recwrap"><div class="rec"><div class="lab">하루하루</div></div><div class="sheen"></div></div>
+          <div class="t">HARU HARU (하루하루)</div>
+          <div class="a">BIGBANG</div>
+          <div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-3:01</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B · Smoked translucent plastic</h3>
+      <p>Tinted see-through shell with circuit traces showing through, a dark glass screen and a frosted wheel. Playful, late-90s gadget. Coloured vinyl: each song gets its own colour.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="walnut" onclick="toggleSelect(this)">
+    <div class="card-image stage">
+      <div class="dev wd">
+        <div class="scr"><div class="panel">
+          <div class="recwrap"><div class="rec"><div class="lab">时光洪流</div></div><div class="sheen"></div></div>
+          <div class="t">Dòng thác thời gian</div>
+          <div class="a">时光洪流 · 程响</div>
+          <div class="bar"><i></i></div><div class="tm"><span>1:12</span><span>-3:20</span></div>
+        </div></div>
+        <div class="wheel"><span class="n">≡</span><span class="w">⏮</span><span class="e">⏭</span><span class="s">⏯</span><div class="hub"></div></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C · Walnut and brass</h3>
+      <p>Wood-grain body, brass screen bezel, a cream wheel like old hi-fi knobs, and serif type. Warm, like a home turntable. Labels look like printed paper with a red ring.</p>
+    </div>
+  </div>
+</div>
+
+    </div>
+  </div>
+
+</body>
+</html>
