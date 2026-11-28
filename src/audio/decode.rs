@@ -136,7 +136,9 @@ impl FileSource {
         if packet.track_id != self.track_id {
             return;
         }
-        let at = self.frame_at(packet.pts.get().saturating_add(packet.trim_start.get() as i64));
+        // timestamps are in the container's units (milliseconds in Matroska); trims are in frames
+        let (pts, dur) = (packet.pts.get(), packet.dur.get() as i64);
+        let (trim_start, trim_end) = (packet.trim_start.get() as i64, packet.trim_end.get() as i64);
         let buf = match self.decoder.decode(&packet) {
             Ok(buf) => buf,
             Err(_) => {
@@ -151,12 +153,17 @@ impl FileSource {
         self.bad_packets = 0;
         let ch = buf.spec().channels().count().max(1);
         buf.copy_to_vec_interleaved::<f32>(&mut self.scratch);
+        let frames = (self.scratch.len() / ch) as i64;
         let mut skip = 0;
         if !self.positioned {
             self.positioned = true;
+            // Placed by where the packet ends: decoders trim the start differently (the Opus adapter drops its
+            // pre-skip only from the first packet it ever decodes), but a packet always ends where it says.
+            let at = if dur > 0 { self.frame_at(pts.saturating_add(dur)) - trim_end - frames } else { self.frame_at(pts) + trim_start };
             skip += (-at).max(0) as usize; // audio before frame 0 (encoder delay the header didn't mark)
             self.pending_start = at.max(0) as u64;
         } else {
+            let at = self.frame_at(pts) + trim_start;
             // packets normally follow on exactly; a jump forward is a skipped packet (beyond one timestamp tick of rounding)
             let tick = (self.tb.0 / self.tb.1) as u64 + 1;
             let gap = (at.max(0) as u64).saturating_sub(self.pending_end());
@@ -350,6 +357,22 @@ mod tests {
         assert_eq!(src.info().total_frames, 88_200);
         assert_eq!(decode_all(&mut src), original);
         assert_eq!(src.decode_block(15).unwrap(), &original[15 * BLOCK_FRAMES * 2..16 * BLOCK_FRAMES * 2]);
+    }
+
+    #[test]
+    fn every_listed_format_seeks() {
+        // a jump straight to block 3 (and back to 1) must land, not end the song
+        for (ext, name, _) in crate::library::FORMATS {
+            let seq = decode_all(&mut FileSource::open(&fixture(name)).unwrap());
+            let mut src = FileSource::open(&fixture(name)).unwrap();
+            for block in [3, 1] {
+                let got = src.decode_block(block).unwrap_or_else(|e| panic!("{ext}: block {block}: {e:?}"));
+                let want = &seq[block * BLOCK_FRAMES * 2..((block + 1) * BLOCK_FRAMES * 2).min(seq.len())];
+                assert_eq!(got.len(), want.len(), "{ext}: block {block}");
+                let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                assert!(worst < 0.05, "{ext}: block {block} differs by {worst}");
+            }
+        }
     }
 
     #[test]
