@@ -1,9 +1,10 @@
 //! Audio. Task 8 adds the decoder; for now, the codecs and the length probe the library scan relies on.
 use std::path::Path;
 use std::sync::LazyLock;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
@@ -17,6 +18,13 @@ pub fn codecs() -> &'static CodecRegistry {
         registry
     });
     &REGISTRY
+}
+
+/// A decoder for `track` that drops encoder padding (gapless), except when the header says the track has 0 frames:
+/// some encoders never fill that count in, and trimming to it would silence the whole file.
+pub fn decoder(track: &Track) -> Option<Box<dyn AudioDecoder>> {
+    let params = track.codec_params.as_ref()?.audio()?;
+    codecs().make_audio_decoder(params, &AudioDecoderOptions::default().gapless(track.num_frames != Some(0))).ok()
 }
 
 /// The length the container states, for files whose tags the tag reader can't open (WebM, Matroska, CAF).
@@ -51,11 +59,6 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
 mod tests {
     use super::*;
     use std::path::Path;
-    use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::formats::probe::Hint;
-    use symphonia::core::formats::{FormatOptions, TrackType};
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
 
     /// Decodes a whole file the way the player will, and returns its length in seconds.
     fn decode_all(path: &Path, ext: &str) -> f64 {
@@ -65,7 +68,7 @@ mod tests {
         let mut reader = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).unwrap();
         let track = reader.default_track(TrackType::Audio).unwrap().clone();
         let params = track.codec_params.as_ref().and_then(|p| p.audio()).unwrap();
-        let mut decoder = codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).unwrap_or_else(|e| panic!("{ext}: {e}"));
+        let mut decoder = decoder(&track).unwrap_or_else(|| panic!("{ext}: no decoder"));
         let mut frames = 0;
         while let Some(packet) = reader.next_packet().unwrap() {
             if packet.track_id == track.id {
@@ -82,5 +85,12 @@ mod tests {
             let secs = decode_all(&path, ext);
             assert!((secs - 0.5).abs() < 0.1, "{ext}: decoded {secs} s");
         }
+    }
+
+    #[test]
+    fn zero_frame_count_header_decodes_whole_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zero_count.mp3");
+        let secs = decode_all(&path, "mp3");
+        assert!((secs - 2.0).abs() < 0.1, "decoded {secs} s");
     }
 }

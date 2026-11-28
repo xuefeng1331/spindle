@@ -41,3 +41,10 @@ fmt tone.aiff -c:a pcm_s16be -write_id3v2 1
 fmt tone.caf -c:a alac
 fmt tone.webm -c:a libopus -b:a 64k
 fmt tone.mka -c:a flac
+
+# an MP3 whose Info header says 0 frames, as some encoders leave it (the user's NST nonstop mixes)
+cp sine440_2s.mp3 zero_count.mp3
+off=$(grep -obUa Info zero_count.mp3 | head -1 | cut -d: -f1)
+printf '\0\0\0\0' | dd of=zero_count.mp3 bs=1 seek=$((off + 8)) conv=notrunc status=none
+# a WAV with a header and no samples
+ff -f lavfi -i anullsrc=r=44100:cl=stereo -t 0 -c:a pcm_s16le empty.wav

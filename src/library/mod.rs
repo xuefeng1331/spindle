@@ -2,6 +2,7 @@
 pub mod cache;
 pub mod clean;
 pub mod cover;
+pub mod loudness;
 pub mod search;
 
 use clean::clean_name;

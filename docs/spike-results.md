@@ -49,3 +49,18 @@ Recorded as rulings in the plan's ledger:
 - Task 20: moves are exact (read `at`, send `"exact"`); resizes go through IPC too.
 - Task 25: the README window rule floats the window and turns off border, shadow and rounding, without a size.
 - Launch: wgpu meets the budget when warm. The cold first run (1.9 s) and the software renderer option (about 20 ms) are for the user to weigh.
+
+## Loudness analysis (Task 7)
+
+`analyse_missing` over the real library, release build, i3-12100F (4 cores, 8 threads): 144 songs, 18.5 h of audio (seven 43–99 minute nonstop mixes).
+
+| Version | Time |
+|---|---|
+| rayon's default split | 42.0 s (a long mix could start last) |
+| longest first, idle threads take the next file | **35.1–35.3 s** |
+
+Over the 30 s budget, accepted (see ledger): it runs once in the background and is cached, so a rescan only measures new or changed songs. The 89-minute mix alone, single-threaded: decode 4.5 s, loudness filter +3.3 s, true peak +6.0 s. True peak is the largest part, but it is what keeps the boost under −1 dBTP.
+
+Found on the way: four of the mixes have an MP3 header saying 0 frames (the encoder never filled it in). Symphonia trimmed every packet to that count and decoded them as silence, which measured −70 LUFS and earned a +52 dB boost. `audio::decoder()` now turns gapless trimming off for those files. The player (Task 8) must open files through it.
+
+Library range: −16.4 to −5.0 LUFS; gains −1.6 to −13.0 dB. Most songs are much louder than −18 LUFS, so leveling mostly turns things down.
