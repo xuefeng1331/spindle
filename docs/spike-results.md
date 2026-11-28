@@ -5,7 +5,7 @@ Measured 2026-11-29 on the user's machine: CachyOS, Hyprland 0.57.2, PipeWire 1.
 | # | Risk | Result | Numbers |
 |---|---|---|---|
 | 1 | Chinese/Korean typing via fcitx5 in iced `text_input` | **Pending user check** | iced 0.14's `text_input` has input-method support in its source. Needs a human with fcitx5: `cargo run --release --example spike_window`. |
-| 2 | Transparent rounded window, drag to move, grow with the pocket part in place | **Pass** (real session confirmed) | Transparent outside the body: yes. Expand: x 89 → −367, size 272×454 → 728×454, so the right edge stays at 361; collapse returns exactly. Drag needs a pointer: user check. |
+| 2 | Transparent rounded window, drag to move, grow with the pocket part in place | **Pass** (real session confirmed) | Transparent outside the body: yes. Expand: x 89 → −367, size 272×454 → 728×454, so the right edge stays at 361; collapse returns exactly. Real session: drag works, and expand/collapse held the right edge at both positions it was tried in (see Window). |
 | 3 | Hand-to-sound < 30 ms, worst callback < 25 % of the period | **Pass with native PipeWire** | See below. The default ALSA path fails. |
 | 4 | Launch < 300 ms | **Pass warm, fail cold** | wgpu: 215, 221, 235, 273 ms warm; 508 ms right after a rebuild; 1937 ms on the very first run (nothing cached yet). Software renderer (`ICED_BACKEND=tiny-skia`): 17–20 ms. |
 
