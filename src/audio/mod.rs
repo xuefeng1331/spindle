@@ -1,6 +1,7 @@
 //! Audio: codecs, block decoding and caching, and (later) the playhead, mixer and output.
 pub mod cache;
 pub mod decode;
+pub mod fx;
 pub mod motion;
 pub mod playhead;
 
