@@ -410,6 +410,9 @@ mod tests {
                 let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
                 assert!(worst < 0.05, "{ext}: block {block} differs by {worst}");
             }
+            // decoding runs ahead to the end; a jump back afterwards must still play
+            while src.decode_block(src.next_block).is_ok() {}
+            assert!(src.decode_block(1).is_ok(), "{ext}: jump back after the end");
         }
     }
 
