@@ -53,3 +53,5 @@ ff -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t):s=44100:d=0.5" -c:a pcm_s16le mono.
 ff -f lavfi -i "aevalsrc=0.25|-0.5|0.75|0|0|0:s=44100:d=0.5:c=5.1" -c:a flac surround.flac
 # a fragmented MP4 (as YouTube downloads are): the header's length is 0, so the tag reader reports none
 ff -f lavfi -i "$(sine 0 1)" -c:a aac -f mp4 -movflags frag_keyframe+empty_moov fragmented.m4a
+# a fragmented MP4 whose video track ends before its audio (also "WIMY - pages"): symphonia can't seek past the video
+ff -f lavfi -i testsrc=s=32x32:d=0.3:r=10 -f lavfi -i "$(sine 0 1)" -map 0 -map 1 -c:v libx264 -c:a aac -f mp4 -movflags frag_keyframe+empty_moov short_video.m4a

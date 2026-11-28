@@ -55,11 +55,17 @@ pub struct FileSource {
     bad_packets: u32,
     next_block: usize,
     scratch: Vec<f32>,
+    /// After a seek done by reading on from the start: packets ending at or before this frame aren't decoded.
+    skip_to: i64,
+    /// To open the file afresh (with the zero-count patch, if it needed one).
+    path: std::path::PathBuf,
+    patch: Option<(u64, [u8; 4])>,
 }
 
 impl FileSource {
     pub fn open(path: &Path) -> anyhow::Result<FileSource> {
         let (mut reader, mut track) = probe(path, None)?;
+        let mut patch = None;
         // An MP3 header that says 0 frames (the encoder never filled it in) makes symphonia trim every packet away
         // and refuse every seek. Count the frames and read the file as if the header had said so.
         if track.num_frames == Some(0)
@@ -69,7 +75,8 @@ impl FileSource {
             while let Ok(Some(p)) = reader.next_packet() {
                 packets += (p.track_id == track.id) as u32;
             }
-            (reader, track) = probe(path, Some((at, packets.to_be_bytes())))?;
+            patch = Some((at, packets.to_be_bytes()));
+            (reader, track) = probe(path, patch)?;
         }
         let rate = track.codec_params.as_ref().and_then(|p| p.audio()).and_then(|a| a.sample_rate).ok_or_else(|| anyhow!("no sample rate"))?;
         let decoder = super::decoder(&track).ok_or_else(|| anyhow!("no decoder for this codec"))?;
@@ -94,6 +101,9 @@ impl FileSource {
             bad_packets: 0,
             next_block: 0,
             scratch: Vec::new(),
+            skip_to: i64::MIN,
+            path: path.to_path_buf(),
+            patch,
         })
     }
 
@@ -116,13 +126,36 @@ impl FileSource {
     }
 
     fn seek(&mut self, frame: u64) {
+        // Symphonia's fragmented-MP4 reader seeks "successfully" once it has read to the end, then gives no packets.
+        let used_up = self.eof;
         self.pending.clear();
         self.positioned = false;
         self.eof = false;
-        let to = SeekTo::Timestamp { ts: Timestamp::new(self.ts_at(frame.saturating_sub(PREROLL))), track_id: self.track_id };
-        match self.reader.seek(SeekMode::Accurate, to) {
-            Ok(_) => self.decoder.reset(),
-            Err(_) => self.finish(frame.min(self.info.total_frames)), // past the real end
+        self.skip_to = i64::MIN;
+        let target = frame.saturating_sub(PREROLL);
+        let to = SeekTo::Timestamp { ts: Timestamp::new(self.ts_at(target)), track_id: self.track_id };
+        if used_up && !self.reopen() {
+            return self.finish(frame.min(self.info.total_frames));
+        }
+        if self.reader.seek(SeekMode::Accurate, to).is_ok() {
+            self.decoder.reset();
+        } else if frame < self.info.total_frames && self.reopen() {
+            // The MP4 reader refuses a jump past the end of any track (a video shorter than the audio) and is left
+            // unusable: read a fresh one on from the start, skipping packets up to the target without decoding them.
+            self.skip_to = target as i64;
+        } else {
+            self.finish(frame.min(self.info.total_frames)); // past the real end
+        }
+    }
+
+    /// A fresh reader and decoder at the start of the file.
+    fn reopen(&mut self) -> bool {
+        match probe(&self.path, self.patch).ok().and_then(|(r, t)| Some((r, super::decoder(&t)?))) {
+            Some((reader, decoder)) => {
+                (self.reader, self.decoder) = (reader, decoder);
+                true
+            }
+            None => false,
         }
     }
 
@@ -138,6 +171,11 @@ impl FileSource {
         }
         // timestamps are in the container's units (milliseconds in Matroska); trims are in frames
         let (pts, dur) = (packet.pts.get(), packet.dur.get() as i64);
+        if !self.positioned && self.frame_at(pts.saturating_add(dur)) <= self.skip_to {
+            // where the audio resumes, so reaching the end while skipping still finds the real length
+            self.pending_start = self.frame_at(pts.saturating_add(dur)).max(0) as u64;
+            return;
+        }
         let (trim_start, trim_end) = (packet.trim_start.get() as i64, packet.trim_end.get() as i64);
         let buf = match self.decoder.decode(&packet) {
             Ok(buf) => buf,
@@ -373,6 +411,42 @@ mod tests {
                 assert!(worst < 0.05, "{ext}: block {block} differs by {worst}");
             }
         }
+    }
+
+    #[test]
+    fn fragmented_mp4_seeks() {
+        let seq = decode_all(&mut FileSource::open(&fixture("fragmented.m4a")).unwrap());
+        let mut src = FileSource::open(&fixture("fragmented.m4a")).unwrap();
+        for block in [8, 2, 9] {
+            let got = src.decode_block(block).unwrap_or_else(|e| panic!("block {block}: {e:?}"));
+            let want = &seq[block * BLOCK_FRAMES * 2..((block + 1) * BLOCK_FRAMES * 2).min(seq.len())];
+            assert_eq!(got.len(), want.len(), "block {block}");
+            let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(worst < 0.05, "block {block} differs by {worst}");
+        }
+        // read on to the end (decoding runs ahead of the playhead), then jump back
+        while src.decode_block(src.next_block).is_ok() {}
+        assert!(src.decode_block(3).is_ok(), "playable after decoding reached the end");
+    }
+
+    #[test]
+    fn seeks_past_a_shorter_video_track() {
+        // the reader refuses to jump past the end of any track, video included: the song must not end there
+        let path = fixture("short_video.m4a");
+        let seq = decode_all(&mut FileSource::open(&path).unwrap());
+        let real_end = (seq.len() / 2) as u64;
+        let mut src = FileSource::open(&path).unwrap();
+        for block in [8, 2, 9] {
+            let got = src.decode_block(block).unwrap_or_else(|e| panic!("block {block}: {e:?}"));
+            let want = &seq[block * BLOCK_FRAMES * 2..((block + 1) * BLOCK_FRAMES * 2).min(seq.len())];
+            assert_eq!(got.len(), want.len(), "block {block}");
+            let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(worst < 0.05, "block {block} differs by {worst}");
+        }
+        // a jump past the real end (inside the estimate) ends there, and finds the real length
+        assert_eq!(src.decode_block(15), Err(DecodeEnd::Eof));
+        assert_eq!(src.info().total_frames, real_end);
+        assert!(src.decode_block(5).is_ok(), "still playable after");
     }
 
     #[test]
