@@ -2,6 +2,7 @@
 pub mod cache;
 pub mod decode;
 pub mod fx;
+pub mod mixer;
 pub mod motion;
 pub mod playhead;
 
