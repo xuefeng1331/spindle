@@ -5,7 +5,7 @@ Measured 2026-11-29 on the user's machine: CachyOS, Hyprland 0.57.2, PipeWire 1.
 | # | Risk | Result | Numbers |
 |---|---|---|---|
 | 1 | Chinese/Korean typing via fcitx5 in iced `text_input` | **Pending user check** | iced 0.14's `text_input` has input-method support in its source. Needs a human with fcitx5: `cargo run --release --example spike_window`. |
-| 2 | Transparent rounded window, drag to move, grow with the pocket part in place | **Pass** (drag: pending user check) | Transparent outside the body: yes. Expand: x 89 → −367, size 272×454 → 728×454, so the right edge stays at 361; collapse returns exactly. Drag needs a pointer: user check. |
+| 2 | Transparent rounded window, drag to move, grow with the pocket part in place | **Pass** (real session confirmed) | Transparent outside the body: yes. Expand: x 89 → −367, size 272×454 → 728×454, so the right edge stays at 361; collapse returns exactly. Drag needs a pointer: user check. |
 | 3 | Hand-to-sound < 30 ms, worst callback < 25 % of the period | **Pass with native PipeWire** | See below. The default ALSA path fails. |
 | 4 | Launch < 300 ms | **Pass warm, fail cold** | wgpu: 215, 221, 235, 273 ms warm; 508 ms right after a rebuild; 1937 ms on the very first run (nothing cached yet). Software renderer (`ICED_BACKEND=tiny-skia`): 17–20 ms. |
 
@@ -34,6 +34,11 @@ These were run in a nested Hyprland (`SPIKE_AUTO=1` expands and collapses on its
 - Hyprland reads `hl.dsp.window.move({ x = -456, y = 0, window = … })` as **absolute** (the window went to x = −456), the same way the user's dock uses it. Moving by an amount means reading `at` from `j/clients` and sending an `"exact"` move to `at.x + dx`.
 - A window rule with `size = "272 454"` (tested together with `resizable: false`) kept the window at that size, so the rule shouldn't pin the size. The app can set its own size over IPC when it first appears. The user's `float-new-windows` rule (900×560 for every class) still needs checking in the real session.
 - Hyprland draws its border around the transparent window, so Spindle's rule must turn off border, shadow and rounding.
+- **Real session (user run):**
+  - first frame 273 ms;
+  - the window opened centred at (510, 274) on the 1920×1080 monitor (28 px reserved at the top), which is exactly where the `float-new-windows` rule puts a 900×560 window, so the rule forces that size and Spindle must resize itself over IPC when it first appears;
+  - expand and collapse kept the right edge in place every time (510 ↔ 54);
+  - after dragging the window to 979, expand and collapse still matched (979 ↔ 523), so dragging works.
 
 ## What this changes in the plan
 
