@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Regenerates the audio fixtures the tests use (44.1 kHz stereo). Needs ffmpeg with libmp3lame.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+ff() { ffmpeg -v error -y "$@"; }
+# a 440 Hz sine at 0.5 amplitude on both channels, starting at time offset $1, lasting $2 seconds
+sine() { echo "aevalsrc=0.5*sin(2*PI*440*(t+$1))|0.5*sin(2*PI*440*(t+$1)):s=44100:d=$2"; }
+
+ff -f lavfi -i "$(sine 0 2)" -c:a libmp3lame -b:a 192k -metadata title="Sine A" -metadata artist="Test" sine440_2s.mp3
+
+# one continuous 2 s sine split at exactly 1.000 s, each half encoded on its own (for the gapless join test)
+ff -f lavfi -i "$(sine 0 1)" -c:a libmp3lame -b:a 192k part_a.mp3
+ff -f lavfi -i "$(sine 1 1)" -c:a libmp3lame -b:a 192k part_b.mp3
+
+# the first 60 % of the bytes: a file that ends mid-stream
+size=$(stat -c %s sine440_2s.mp3)
+head -c $((size * 60 / 100)) sine440_2s.mp3 > truncated.mp3
+
+# sine440_2s with an embedded 64x64 solid red cover
+tmp=$(mktemp --suffix=.jpg)
+trap 'rm -f "$tmp"' EXIT
+ff -f lavfi -i color=c=red:s=64x64 -frames:v 1 "$tmp"
+ff -i sine440_2s.mp3 -i "$tmp" -map 0 -map 1 -c:a copy -c:v mjpeg -disposition:v attached_pic -id3v2_version 3 cover.mp3
+
+# 0.5 s, no tags at all
+ff -f lavfi -i "$(sine 0 0.5)" -c:a pcm_s16le -map_metadata -1 -fflags +bitexact tagless.wav
