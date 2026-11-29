@@ -53,8 +53,10 @@ A `--perf` flag prints them, like the ESP32 player's `PERF`.
 | Audio underruns during any UI activity | 0 |
 | Hand-to-sound latency when grabbing the record or clicking the wheel | < 30 ms |
 | Audio callback worst-case time | < 25 % of the buffer period |
-| Memory (RSS) while playing a 40-min mix | < 150 MB |
+| Spindle's own memory (RssAnon) while playing a 40-min mix | < 150 MB |
 | First full scan of 142 songs: tags and durations / loudness analysis | < 1 s / background, < 30 s |
+
+Memory is counted as Spindle's own (anonymous) memory, not total RSS (user decision, 2026-11-29): on the GPU renderer, total RSS is ~190–220 MB, mostly the NVIDIA driver's shared libraries and buffers (RssFile ~143 MB, RssShmem ~30 MB), while Spindle's own is ~43 MB. The software renderer would use 43 MB total but ~58 % of a core while the record spins, so the GPU renderer stays.
 
 The builder measures these on the user's machine in the first milestone. If one is unrealistic, the builder reports it instead of quietly relaxing it.
 
