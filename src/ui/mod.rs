@@ -65,6 +65,8 @@ pub struct App {
     lib_cursor: ListCursor,
     /// Where the cursor was when a search began, to go back to when it's left.
     browsing: ListCursor,
+    /// When the pocket screen last changed level, and which way (see `pocket::push_dir`).
+    pushed: Option<(Instant, f32)>,
     lib_scroll_px: f32,
     /// The playlists (sorted by name) and their songs' library indices (None: the file isn't in the library).
     playlists: Vec<crate::playlist::Playlist>,
@@ -280,6 +282,7 @@ fn new_app(
         results: Vec::new(),
         lib_cursor: ListCursor::default(),
         browsing: ListCursor::default(),
+        pushed: None,
         lib_scroll_px: 0.0,
         playlists: Vec::new(),
         playlist_songs: Vec::new(),
@@ -555,6 +558,12 @@ impl App {
             || self.volume_shown.is_some_and(|t| now - t < VOLUME_SHOWN)
             || now < self.busy_until
             || self.drawer.moving()
+            || self.push_offset().is_some()
+    }
+
+    /// Where the pocket screen's content is on its way in from the side, if it is.
+    fn push_offset(&self) -> Option<f32> {
+        self.pushed.and_then(|(at, dir)| pocket::push_offset(dir, at.elapsed()))
     }
 }
 
@@ -751,6 +760,10 @@ fn view(app: &App) -> Element<'_, Message> {
         stack![nowplaying::view(np), ring, record::view(&app.pictures, label.map_or(&app.blank, |l| &l.image), record::record_angle(pos), pos)].into()
     } else {
         app.pocket_view()
+    };
+    let screen = match app.push_offset() {
+        Some(dx) => cut::slide(screen, draw::shrink(geometry::screen(), 8.0), dx),
+        None => screen,
     };
     // kept while waiting for the window to grow, so the search can take focus
     let library: Element<'_, Message> = if app.expanded || open > 0.0 { slid(app.library_view(), open) } else { iced::widget::Space::new().into() };

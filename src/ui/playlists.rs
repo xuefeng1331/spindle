@@ -96,12 +96,12 @@ impl App {
         if !matches!(self.screen, PocketScreen::AddTo(_)) {
             self.picker_from = self.screen;
         }
-        self.screen = PocketScreen::AddTo(song);
+        self.push(PocketScreen::AddTo(song));
         self.move_cursor(0);
     }
 
     pub(super) fn close_picker(&mut self) {
-        self.screen = self.picker_from;
+        self.push(self.picker_from);
         self.move_cursor(0);
     }
 

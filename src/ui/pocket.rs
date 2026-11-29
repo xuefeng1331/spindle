@@ -8,6 +8,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Space, column, container, mouse_area, row, text};
 use iced::{Color, Element, Font, Length, Padding, Task, font, mouse};
 use std::path::Path;
+use std::time::Duration;
 
 /// The pocket screen's page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -24,7 +25,32 @@ pub enum PocketScreen {
     AddTo(usize),
 }
 
+/// How long a new pocket screen takes to slide into place.
+pub const PUSH: Duration = Duration::from_millis(200);
+/// How far from its place it starts: under half the panel, so the panel never shows empty between two screens.
+pub const PUSH_BY: f32 = 72.0;
+
+/// Which way a move between screens goes: 1 deeper (it comes in from the right), -1 back up, 0 neither.
+pub fn push_dir(from: PocketScreen, to: PocketScreen) -> f32 {
+    (to.depth() as i8 - from.depth() as i8).signum() as f32
+}
+
+/// How far a screen pushed `since` ago in direction `dir` still is from its place, until it gets there.
+pub fn push_offset(dir: f32, since: Duration) -> Option<f32> {
+    let t = since.as_secs_f32() / PUSH.as_secs_f32();
+    (t < 1.0).then(|| dir * PUSH_BY * (1.0 - t).powi(3))
+}
+
 impl PocketScreen {
+    /// How many levels below the menu.
+    fn depth(self) -> u8 {
+        match self {
+            PocketScreen::Menu => 0,
+            PocketScreen::NowPlaying | PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => 1,
+            PocketScreen::Folder(_) | PocketScreen::Playlist(_) | PocketScreen::AddTo(_) => 2,
+        }
+    }
+
     /// Where ≡ or Back goes: up one level, and from the now-playing screen into the menu.
     pub fn back(self) -> PocketScreen {
         match self {
@@ -141,11 +167,20 @@ impl App {
     }
 
     fn go(&mut self, to: PocketScreen) {
-        self.screen = to;
+        self.push(to);
         self.move_cursor(0); // the list may have changed since it was last open
     }
 
     /// ≡ or Back: closes the typed music folder first, otherwise goes up a level.
+    /// Shows another screen, sliding in from the side its level is on.
+    pub(super) fn push(&mut self, to: PocketScreen) {
+        let dir = push_dir(self.screen, to);
+        if dir != 0.0 {
+            self.pushed = Some((std::time::Instant::now(), dir));
+        }
+        self.screen = to;
+    }
+
     pub(super) fn back(&mut self) {
         if self.root_input.take().is_some() {
             self.root_error = None;
@@ -290,6 +325,25 @@ pub fn delete_question(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn going_deeper_comes_in_from_the_right_and_back_from_the_left() {
+        use PocketScreen::*;
+        assert_eq!(push_dir(Menu, Folders), 1.0);
+        assert_eq!(push_dir(Folders, Folder(2)), 1.0);
+        assert_eq!(push_dir(NowPlaying, AddTo(3)), 1.0, "the picker opens on top");
+        assert_eq!(push_dir(Folder(2), Folders), -1.0);
+        assert_eq!(push_dir(NowPlaying, Menu), -1.0, "≡ goes up to the menu");
+        assert_eq!(push_dir(Folders, Folders), 0.0, "no move, no slide");
+    }
+
+    #[test]
+    fn a_pushed_screen_eases_into_place() {
+        assert!(PUSH_BY < (g::SCREEN_W - 16.0) / 2.0, "most of it shows from the first frame: the panel never blinks empty");
+        assert_eq!(push_offset(1.0, Duration::ZERO), Some(PUSH_BY));
+        assert_eq!(push_offset(-1.0, PUSH / 2), Some(-PUSH_BY / 8.0), "mostly there halfway");
+        assert_eq!(push_offset(1.0, PUSH), None, "then still");
+    }
 
     #[test]
     fn cursor_clamps() {
