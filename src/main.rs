@@ -5,7 +5,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 fn main() {
+    let _ = spindle::perf::START.set(std::time::Instant::now());
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--perf") {
+        let Some(secs) = args.get(1).and_then(|s| s.parse::<f64>().ok()).filter(|s| *s > 0.0) else {
+            eprintln!("usage: spindle --perf <seconds>");
+            std::process::exit(2);
+        };
+        let _ = spindle::perf::PERF_SECS.set(secs);
+    }
     if args.first().map(String::as_str) == Some("--print-titles") {
         let root = args.get(1).map(PathBuf::from).unwrap_or_else(|| load::<Settings>(&Paths::new().config.join("config.toml")).music_root);
         print_titles(scan(&root, None, None));

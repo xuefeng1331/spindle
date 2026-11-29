@@ -6,6 +6,7 @@ pub mod library;
 pub mod lyrics;
 pub mod mpris;
 pub mod palette;
+pub mod perf;
 pub mod playlist;
 pub mod queue;
 pub mod ui;

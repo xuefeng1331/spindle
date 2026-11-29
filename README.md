@@ -1,0 +1,92 @@
+# Spindle
+
+A local music player for Hyprland that looks and feels like a pocket player: an aluminium body, a click wheel, and a now-playing screen that is a spinning record you can grab to scrub. The pitch follows the record when you scrub, pause or play. It plays gaplessly, levels loudness, shows time-synced lyrics and a visualizer, and shows up in the shell's bar, lock screen and media keys through MPRIS.
+
+## Build and install
+
+```sh
+cargo build --release
+install -Dm755 target/release/spindle ~/.local/bin/spindle
+```
+
+Needs Rust 1.88 or newer, PipeWire, and a GPU with Vulkan or OpenGL.
+
+A launcher entry, `~/.local/share/applications/spindle.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Spindle
+Comment=Music player
+Exec=spindle
+StartupWMClass=spindle
+Categories=AudioVideo;Audio;Player;
+```
+
+## Hyprland
+
+Add this to your window rules (Hyprland 0.57, Lua config). Spindle draws its own body on a transparent window, so the window must float and have no border, shadow, blur, dimming, rounding or open/close animation, and stay fully opaque when unfocused:
+
+```lua
+hl.window_rule({
+    name  = "spindle",
+    match = { class = "^(spindle)$" },
+    float = true,
+    border_size = 0,
+    no_shadow = true,
+    no_blur = true,
+    no_dim = true,
+    rounding = 0,
+    opacity = "1.0 override 1.0 override",
+    no_anim = true,
+})
+```
+
+Leave the size out: Spindle sets its own size (272×454, or 728×454 expanded) once its window appears, and grows to the left so the pocket part stays where you put it. Without the rule, Spindle turns the same things off for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
+
+## Using it
+
+Grab the record and turn it to scrub. The click wheel scrolls with the mouse wheel, the touchpad or a circular drag on its ring; its four buttons are Menu, previous, next and play/pause, and the centre button opens or plays. Right-click a song to add it to a playlist.
+
+| Key | Does |
+|---|---|
+| Space | Play / pause |
+| ← / → | Back / forward 5 s |
+| ↑ / ↓ or k / j | Move in lists |
+| Enter | Open / play |
+| Esc or Backspace | Back |
+| Tab | Expand / collapse the library |
+| / | Search (ignores accents and case) |
+| + / − | Volume |
+| m | Mute |
+| l | Lyrics |
+| a | Add the song to a playlist |
+| Shift+↑ / Shift+↓ | Move a playlist's song up / down |
+| Delete | Remove the song from the playlist |
+| Shift+Delete | Delete the playlist (asks first) |
+| F2 | Rename the playlist |
+
+Settings (on the pocket menu): colourway, music folder, repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.
+
+## Where the files live
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/spindle/config.toml` |
+| Where you were (song, position, volume, queue) | `~/.local/state/spindle/state.toml` |
+| Library, covers, lyrics | `~/.cache/spindle/` (`library.json`, `covers/`, `lyrics/`); safe to delete |
+| Playlists | `~/.local/share/spindle/playlists/*.m3u8` |
+
+Spindle never writes inside your music folder. A settings or state file it can't read is moved aside as `*.bad` and replaced with defaults.
+
+## Lyrics and privacy
+
+Lyrics come from a `.lrc` file next to the song first, then from [LRCLIB](https://lrclib.net). For an online lookup Spindle sends only the song's title, artist and duration, once per song; the answer, including "not found", is cached. Turn **Online lyrics** off in Settings and nothing leaves your machine.
+
+## Measuring it
+
+`spindle --perf 30` runs the player normally and prints one line after 30 s: launch time, frame rate, the worst frame, the worst audio callback, late callbacks, underruns and memory. The measured budgets are in `docs/spike-results.md`.
+
+## Licence
+
+The UI typeface is Barlow Semi Condensed by Jeremy Tribby, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Chinese, Japanese, Korean and emoji come from your system fonts.

@@ -98,6 +98,9 @@ pub struct App {
     mpris_pos_at: Instant,
     /// Counts songs started, for MPRIS track ids.
     track_serial: u64,
+    /// `--perf`: frame timings, and the signal that the time is up.
+    frames: crate::perf::Frames,
+    perf_done: Option<crossbeam_channel::Receiver<()>>,
     spectrum: vis::Spectrum,
     bands: [f32; vis::BANDS],
     volume_shown: Option<Instant>,
@@ -153,6 +156,8 @@ pub enum Message {
     Resized(Size),
     /// A frame while something moves.
     Frame,
+    /// `--perf`'s time is up: print the measurements.
+    PerfDone,
     Quit,
 }
 
@@ -254,6 +259,15 @@ fn boot() -> (App, Task<Message>) {
         mpris_playing: None,
         mpris_pos_at: Instant::now(),
         track_serial: 0,
+        frames: crate::perf::Frames::default(),
+        perf_done: crate::perf::PERF_SECS.get().map(|&secs| {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs_f64(secs));
+                let _ = tx.send(());
+            });
+            rx
+        }),
         spectrum: vis::Spectrum::new(crate::audio::output::RATE),
         bands: [0.0; vis::BANDS],
         volume_shown: None,
@@ -601,8 +615,25 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::Frame => {
+            app.frames.frame(Instant::now());
             app.save_now_and_then();
             app.drain_vis();
+        }
+        Message::PerfDone => {
+            let s = app.snap.unwrap_or_default();
+            let (rss_mb, own_mb) = crate::perf::memory_mb();
+            let r = crate::perf::Report {
+                launch_ms: crate::perf::LAUNCH_MS.get().copied().unwrap_or(0),
+                fps: app.frames.fps(),
+                frame_worst_ms: app.frames.worst_ms(),
+                callback_worst_us: s.worst_callback_us,
+                period_us: (crate::audio::output::FRAMES as f64 / crate::audio::output::RATE as f64 * 1e6).round() as u32,
+                late: s.late_callbacks,
+                starved: s.starved_frames,
+                rss_mb,
+                own_mb,
+            };
+            println!("{}", r.line());
         }
         Message::Quit => {
             app.save_resume();
@@ -613,6 +644,7 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
 }
 
 fn view(app: &App) -> Element<'_, Message> {
+    crate::perf::first_view();
     let (colourway, expanded) = (app.settings.colourway, app.drawn_expanded());
     let pos = app.pos_secs();
     let label = app.now.and_then(|i| app.labels.get(&(app.library.tracks[i].path.clone(), colourway)));
@@ -702,6 +734,9 @@ fn subscription(app: &App) -> Subscription<Message> {
         subs.push(Subscription::run_with(Feed("spindle-events", e.events.clone()), forward).map(Message::Engine));
     }
     subs.push(Subscription::run_with(Feed("spindle-mpris-controls", app.mpris_rx.clone()), forward).map(Message::Mpris));
+    if let Some(rx) = &app.perf_done {
+        subs.push(Subscription::run_with(Feed("spindle-perf", rx.clone()), forward).map(|()| Message::PerfDone));
+    }
     // frames only while something moves; a paused, still player draws nothing
     if app.animating() {
         subs.push(window::frames().map(|_| Message::Frame));

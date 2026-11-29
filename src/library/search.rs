@@ -79,15 +79,36 @@ mod tests {
         assert_eq!(index().search("   "), vec![0, 1, 2, 3, 4]);
     }
 
-    #[test]
-    #[ignore = "timing: run with cargo test --release -- --ignored"]
-    fn search_50k_under_16ms() {
-        let rows: Vec<(String, String)> = (0..50_000).map(|i| (format!("Bài Hát Số {i} Không Đáng"), format!("Nghệ Sĩ {i}"))).collect();
+    /// The slowest of 20 searches over `n` songs.
+    fn worst_search(n: usize) -> std::time::Duration {
+        let rows: Vec<(String, String)> = (0..n).map(|i| (format!("Bài Hát Số {i} Không Đáng"), format!("Nghệ Sĩ {i}"))).collect();
         let idx = SearchIndex::new(rows.iter().map(|(t, a)| (t.as_str(), Some(a.as_str()), "Muzik")));
-        let start = std::time::Instant::now();
-        let hits = idx.search("khong dang 4999");
-        let took = start.elapsed();
-        assert!(hits.contains(&4999));
+        let want = n - 1;
+        (0..20)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let hits = idx.search(&format!("khong dang {want}"));
+                let took = start.elapsed();
+                assert!(hits.contains(&want));
+                took
+            })
+            .max()
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore = "timing: run with cargo test --release -- --ignored --nocapture"]
+    fn search_50k_under_16ms() {
+        let took = worst_search(50_000);
+        eprintln!("search, 50k songs: worst {took:?}");
         assert!(took.as_millis() < 16, "search took {took:?}");
+    }
+
+    #[test]
+    #[ignore = "timing: run with cargo test --release -- --ignored --nocapture"]
+    fn search_142_under_2ms() {
+        let took = worst_search(142);
+        eprintln!("search, 142 songs: worst {took:?}");
+        assert!(took.as_micros() < 2000, "search took {took:?}");
     }
 }

@@ -36,7 +36,7 @@ pub enum EngineEvent {
     Ended,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Snapshot {
     pub serial: u64,
     pub pos_secs: f64,

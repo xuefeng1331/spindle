@@ -8,7 +8,7 @@ use std::time::Instant;
 /// The mixer's rate; PipeWire converts to the device's.
 pub const RATE: u32 = 44_100;
 /// Frames per callback: about 16 ms from hand to sound on PipeWire (measured in the Task 1 spike).
-const FRAMES: u32 = 256;
+pub const FRAMES: u32 = 256;
 
 /// Puts the calling thread (the callback's) on real-time scheduling, once, so decoding and the rest of the desktop
 /// can't delay it. Without the right (`ulimit -r` is 0 and no rtkit grant) it stays as it was.

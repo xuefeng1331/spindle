@@ -69,3 +69,32 @@ Update (after Phase 2): the true peak is now measured only where it can lower th
 11.5 dB above the integrated loudness; ebur128's 4x interpolator lifts a peak at most 5.41 dB). The library's 18.5 h
 now takes 24.3 s (was 33.9 s; CPU 145 s, was 203 s), within the 30 s budget. Gains are identical on all 144 songs;
 77 skipped the oversampled pass, where the true peak was at most 0.90 dB above the sample peak.
+
+## Measured budgets (Task 25)
+
+Measured 2026-11-29 with `spindle --perf <secs>`, a release build, in a nested Hyprland 0.57 on the same machine (i3-12100F, PipeWire 1.6, native PipeWire output at 256 frames). The volume was 0 so nothing was audible; the audio path runs the same either way.
+
+| Budget | Result | Measured |
+|---|---|---|
+| Launch < 300 ms (to the first frame, library cache present) | **Pass warm, fail cold** | 236, 273, 282 ms warm. 1985 ms on the first run after a rebuild, and 318 ms on the run after that (the GPU driver building its shader cache). |
+| Search < 2 ms (142 songs) | **Pass** | 12.5 µs, the worst of 20 (`cargo test --release --lib search -- --ignored --nocapture`). |
+| Search < 16 ms (50k songs) | **Pass** | 1.54 ms, the worst of 20. |
+| 0 underruns | **Pass** | `starved 0` in every run, including scrubbing, seeking, expanding and scrolling. |
+| Hand-to-sound < 30 ms | **Pass** | ≈ 16 ms (one 5.3 ms period + 10.7 ms output latency; see Audio above). |
+| Callback worst case < 25 % of the period | **Pass** | 37–132 µs, 0.6–2.3 % of the 5.8 ms period. 0–1 late callbacks per run. |
+| Spindle's own memory (RssAnon) < 150 MB, 40-min mix | **Pass** | 41.8 MB while playing the 52:44 mix "NST - 20k Nhạc Lộn Xộn Vol.12" for 60 s, flat (+8 kB per 10 s). Total RSS 214–230 MB, of which ~143 MB is the GPU driver's mapped libraries and ~30 MB shared memory (the budget was changed to RssAnon by the user on 2026-11-29). |
+| Tags scan < 1 s | **Pass** | 34–44 ms warm for 144 songs (Task 5); first scan with covers 196 ms (Task 6). |
+| Loudness analysis < 30 s, background | **Pass** | 24.3 s for the whole library, once, cached (see Loudness above). |
+
+Not budgeted, recorded for reference:
+
+- Frames: 60 fps while anything moves. The worst frame in each run was 43–57 ms, once: the first expand (the library's rows are laid out the first time) or an isolated stall while nothing changed (the nested compositor). One run reached 123 ms, also on the first expand.
+- CPU while playing with the record turning and the visualizer on: 7.1–7.3 % of one core (the UI at 60 fps; the engine and output threads are under 1 % each, see the post-phase-2 checks in the ledger).
+
+30 s run while playing "Chim Và Dế" (China), scrubbing the record, seeking with →, expanding, scrolling the library with the wheel and collapsing:
+
+    launch 273 ms · fps 60 · frame worst 123.3 ms · callback worst 132 µs (2.3 % of period) · late 0 · starved 0 · rss 230 MB (own 45 MB)
+
+60 s run on the 52-minute Nhạc của Ron mix:
+
+    launch 236 ms · fps 60 · frame worst 47.0 ms · callback worst 48 µs (0.8 % of period) · late 0 · starved 0 · rss 214 MB (own 41 MB)
