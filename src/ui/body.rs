@@ -15,12 +15,14 @@ pub struct BodyCanvas {
     pub colourway: Colourway,
     /// How far the library is out, 0 to 1.
     pub open: f32,
+    /// The window is being resized with it.
+    pub sliding: bool,
 }
 
 #[derive(Default)]
 pub struct State {
     cache: canvas::Cache,
-    drawn: Cell<Option<(Colourway, u32)>>,
+    drawn: Cell<Option<(Colourway, u32, bool)>>,
 }
 
 impl canvas::Program<Message> for BodyCanvas {
@@ -43,18 +45,19 @@ impl canvas::Program<Message> for BodyCanvas {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
-        let key = (self.colourway, self.open.to_bits());
+        let key = (self.colourway, self.open.to_bits(), self.sliding);
         if state.drawn.replace(Some(key)) != Some(key) {
             state.cache.clear();
         }
-        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.open))]
+        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.open, self.sliding))]
     }
 }
 
-fn paint(f: &mut Frame, colourway: Colourway, open: f32) {
-    let body = g::body(open);
+fn paint(f: &mut Frame, colourway: Colourway, open: f32, sliding: bool) {
+    let body = g::body_painted(open, sliding);
     let p = colourway.palette();
-    f.fill(&rounded(body, BODY_RADIUS), linear(body, 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
+    // shaded across the body itself, so the shading stays put when the slide starts and ends
+    f.fill(&rounded(body, BODY_RADIUS), linear(g::body(open), 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
     brush(f, body, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
     edges(f, body);
     grip(f, open, colourway.is_light());

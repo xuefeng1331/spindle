@@ -52,8 +52,10 @@ pub struct App {
     /// The library screen is wanted; the drawer slides toward it.
     expanded: bool,
     drawer: drawer::Drawer,
-    /// The window has been asked for the library's size (and not since for the pocket's).
-    wide: bool,
+    /// The window's width as it was last laid out.
+    win_w: f32,
+    /// How far open the body was last drawn while sliding.
+    drawn: std::cell::Cell<f32>,
     /// How far the window moved left to fit the library on its monitor, to move back when it closes.
     shifted: i32,
     /// Focus the search field once the library screen is up.
@@ -276,7 +278,8 @@ fn new_app(
         root_error: None,
         expanded: resume.expanded,
         drawer: drawer::Drawer::default(),
-        wide: resume.expanded,
+        win_w: geometry::window(resume.expanded).0,
+        drawn: std::cell::Cell::new(0.0),
         shifted: 0,
         focus_search: false,
         lib_folder: None,
@@ -352,39 +355,20 @@ impl App {
             self.screen = PocketScreen::NowPlaying;
             self.show_playing();
         }
-        let grow = self.expanded && !self.wide;
-        self.drawer.turn(Instant::now(), self.expanded, !grow);
-        if grow {
-            return self.resize_window(true); // hides the shadow in the same go
-        }
-        if let Err(e) = hypr::set_shadow(false) {
-            eprintln!("spindle: can't hide the shadow: {e}");
-        }
+        self.drawer.turn(Instant::now(), self.expanded); // the frames resize the window with it
         Task::none()
     }
 
-    /// Asks for the library's window size or the pocket's, keeping the top-left corner where the monitor has room.
-    fn resize_window(&mut self, wide: bool) -> Task<Message> {
-        self.wide = wide;
-        let (moved, task) = self.ask_size(self.shifted);
-        if let Some(m) = moved {
-            self.shifted = m;
-        }
-        task
-    }
-
-    /// Something else resized the window (a drag on its border): back to its size, where it is.
-    fn hold_size(&mut self) -> Task<Message> {
-        self.ask_size(0).1
-    }
-
-    /// Asks Hyprland and iced for the window's size, moving back right by `shifted` if it shrinks (see
-    /// `hypr::regrow`); the shadow shows unless the body is sliding. Gives how far Hyprland moved it left.
-    fn ask_size(&self, shifted: i32) -> (Option<i32>, Task<Message>) {
-        let (w, h) = geometry::window(self.wide);
+    /// Asks Hyprland and iced for a window `w` wide, keeping its top-left corner where the monitor has room (see
+    /// `hypr::regrow`).
+    fn size_window(&mut self, w: f32) -> Task<Message> {
+        let h = geometry::pocket_window().1;
         let (pw, ph) = geometry::screen_px((w, h));
-        let moved = hypr::regrow(pw, ph, shifted, !self.drawer.moving()).map_err(|e| eprintln!("spindle: can't resize the window: {e}")).ok();
-        (moved, window::latest().and_then(move |id| window::resize(id, Size::new(w, h))))
+        match hypr::regrow(pw, ph, self.shifted) {
+            Ok(moved) => self.shifted += moved,
+            Err(e) => eprintln!("spindle: can't resize the window: {e}"),
+        }
+        window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))
     }
 
     /// Whether the library's list takes the wheel and the arrow keys: it's open, and no list on the pocket screen
@@ -702,11 +686,10 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::NameSubmitted => app.submit_name(),
         Message::Resized(size) => {
-            if (size.width - geometry::expanded_window().0).abs() < 1.0 {
-                app.drawer.room(Instant::now());
-            }
-            if geometry::resized_by_others((size.width, size.height), app.wide) && hypr::fitted() {
-                return app.hold_size();
+            app.win_w = size.width;
+            // something else resized it (a drag on its border): back to its size, where it is
+            if !app.drawer.moving() && geometry::resized_by_others((size.width, size.height), app.expanded) && hypr::fitted() {
+                return app.size_window(geometry::window(app.expanded).0);
             }
         }
         Message::Tick => app.save_now_and_then(),
@@ -716,12 +699,10 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             app.save_now_and_then();
             app.drain_vis();
             let mut tasks = Vec::new();
-            if app.drawer.step(now) {
-                if !app.expanded {
-                    tasks.push(app.resize_window(false)); // the shadow comes back with the pocket's size
-                } else if let Err(e) = hypr::set_shadow(true) {
-                    eprintln!("spindle: can't show the shadow: {e}");
-                }
+            if app.drawer.moving() {
+                app.drawer.step(now);
+                let open = app.drawer.window_open(now, app.expanded, app.drawn.get());
+                tasks.push(app.size_window(geometry::width_at(open)));
             }
             if app.focus_search && app.expanded {
                 app.focus_search = false;
@@ -756,7 +737,11 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
 fn view(app: &App) -> Element<'_, Message> {
     crate::perf::first_view();
     let colourway = app.settings.colourway;
-    let open = app.drawer.at(Instant::now(), app.expanded);
+    // while it slides the body fills the window as it is, so the picture and the window's shape never disagree
+    let sliding = app.drawer.moving();
+    let now = Instant::now();
+    let open = if sliding { app.drawer.shown(now, app.expanded, geometry::open_of_width(app.win_w)) } else { app.drawer.at(now, app.expanded) };
+    app.drawn.set(open);
     let pos = app.pos_secs();
     let label = app.now.and_then(|i| app.labels.get(&(app.library.tracks[i].path.clone(), colourway)));
     let (title, artist) = match (app.now, label) {
@@ -791,7 +776,7 @@ fn view(app: &App) -> Element<'_, Message> {
     // kept while waiting for the window to grow, so the search can take focus
     let library: Element<'_, Message> = if app.expanded || open > 0.0 { slid(app.library_view(), open) } else { iced::widget::Space::new().into() };
     stack![
-        canvas(body::BodyCanvas { colourway, open }).width(Length::Fill).height(Length::Fill),
+        canvas(body::BodyCanvas { colourway, open, sliding }).width(Length::Fill).height(Length::Fill),
         library,
         screen,
         canvas(wheel::WheelWidget { colourway, open }).width(Length::Fill).height(Length::Fill),

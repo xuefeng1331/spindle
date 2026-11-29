@@ -83,16 +83,10 @@ pub fn resize_cmd(addr: &str, w: u32, h: u32) -> String {
     format!(r#"dispatch hl.dsp.window.resize({{ x = {w}, y = {h}, "exact", window = "address:{addr}" }})"#)
 }
 
-/// Resizes to w×h keeping the top-left corner (Hyprland's resize keeps the centre), in one batch so both land in
+/// Resizes to w×h with the left edge at `x` (Hyprland's resize keeps the centre), in one batch so both land in
 /// the same frame: an old picture Hyprland shows until the new one comes is then still in the right place.
-/// The compositor's shadow on or off: it is hidden while the body slides, or it would outline the window's
-/// full size around the part the body hasn't reached yet.
-pub fn shadow_cmd(addr: &str, on: bool) -> String {
-    set_prop_cmd(addr, "no_shadow", if on { "false" } else { "true" })
-}
-
-pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32, shadow: bool) -> String {
-    format!("[[BATCH]]{};{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1), shadow_cmd(&c.address, shadow))
+pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32) -> String {
+    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
 }
 
 /// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
@@ -139,14 +133,6 @@ fn send(cmd: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("hyprland: {}", reply.trim())))
-    }
-}
-
-/// Turns the compositor's shadow on or off. Does nothing off Hyprland.
-pub fn set_shadow(on: bool) -> io::Result<()> {
-    match own() {
-        Some(c) => send(&shadow_cmd(&c.address, on)),
-        None => Ok(()),
     }
 }
 
@@ -197,14 +183,14 @@ fn fit(w: u32, h: u32, radius: u32) -> io::Result<()> {
 }
 
 /// Grows or shrinks our window to w×h keeping its top-left corner, except that growing moves it left as far as it
-/// must to stay on its monitor, and shrinking moves it back by `shifted`. Returns how far it moved left (0 off
-/// Hyprland, where it does nothing). The compositor's shadow is on afterwards if `shadow`.
-pub fn regrow(w: u32, h: u32, shifted: i32, shadow: bool) -> io::Result<i32> {
+/// must to stay on its monitor, and shrinking moves it back by `shifted`. Returns how far it moved left (negative:
+/// right; 0 off Hyprland, where it does nothing).
+pub fn regrow(w: u32, h: u32, shifted: i32) -> io::Result<i32> {
     let Some(c) = own() else { return Ok(0) };
     let area = request("j/monitors").ok().and_then(|j| usable_x(&j, c.monitor)).unwrap_or((i32::MIN / 2, i32::MAX / 2));
     let x = regrow_x(&c, w, area, shifted);
-    send(&regrow_cmd(&c, w, h, x, shadow))?;
-    Ok((c.at.0 - x).max(0))
+    send(&regrow_cmd(&c, w, h, x))?;
+    Ok(c.at.0 - x)
 }
 
 #[cfg(test)]
@@ -279,11 +265,10 @@ mod tests {
         // Hyprland's resize keeps the centre; the move in the same batch puts the corner back before it draws
         let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454), monitor: 0 };
         assert_eq!(
-            regrow_cmd(&c, 728, 454, 1274, true),
-            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313) + ";" + &shadow_cmd("0xabc", true)
+            regrow_cmd(&c, 728, 454, 1274),
+            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313),
+            "the shadow is left alone: the window is the body all the way"
         );
-        assert!(regrow_cmd(&c, 728, 454, 1274, false).ends_with(&shadow_cmd("0xabc", false)), "hidden while the body slides");
-        assert_eq!(shadow_cmd("0xabc", false), set_prop_cmd("0xabc", "no_shadow", "true"));
     }
 
     #[test]

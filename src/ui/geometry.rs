@@ -49,6 +49,24 @@ pub fn window(wide: bool) -> (f32, f32) {
     if wide { expanded_window() } else { pocket_window() }
 }
 
+/// The window's width with the body `open`: it is the body.
+pub fn width_at(open: f32) -> f32 {
+    body(open).width
+}
+
+/// How far open the body is in a window `w` wide.
+pub fn open_of_width(w: f32) -> f32 {
+    ((w - BODY_W) / (LIB_W + PAD)).clamp(0.0, 1.0)
+}
+
+/// The body's shape as painted: while it slides, aluminium to past the widest window, so whatever the window's width
+/// its right side is plain aluminium. Hyprland rounds those corners itself, and a frame it shows before the
+/// picture catches up with the window stretches that last column: more aluminium, not the rounded edge.
+pub fn body_painted(open: f32, sliding: bool) -> Rectangle {
+    let b = body(open);
+    if sliding { Rectangle { width: width_at(1.0) + BODY_RADIUS, ..b } } else { b }
+}
+
 /// The aluminium body, `open` from 0 (the pocket player) to 1 (the library out): its left edge never moves.
 pub fn body(open: f32) -> Rectangle {
     Rectangle::new(Point::ORIGIN, Size::new(BODY_W + open * (LIB_W + PAD), BODY_H))
@@ -126,6 +144,17 @@ mod tests {
         assert_eq!(expanded_window(), (680.0, 406.0));
         assert_eq!(body(0.0), Rectangle::new(Point::ORIGIN, Size::new(pocket_window().0, pocket_window().1)));
         assert_eq!(body(1.0), Rectangle::new(Point::ORIGIN, Size::new(expanded_window().0, expanded_window().1)));
+    }
+
+    #[test]
+    fn the_window_follows_the_body_while_it_slides() {
+        assert_eq!(width_at(0.0), pocket_window().0);
+        assert_eq!(width_at(1.0), expanded_window().0);
+        assert!((open_of_width(width_at(0.3)) - 0.3).abs() < 1e-5);
+        assert_eq!((open_of_width(100.0), open_of_width(2000.0)), (0.0, 1.0));
+        assert_eq!(body(0.3).width, width_at(0.3), "the body fills the window");
+        assert!(body_painted(0.3, true).width >= width_at(1.0) + BODY_RADIUS, "sliding, it covers the widest window, its rounded side past the edge");
+        assert_eq!(body_painted(0.3, false), body(0.3));
     }
 
     #[test]
