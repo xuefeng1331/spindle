@@ -67,10 +67,28 @@ pub fn regrow_cmd(c: &Client, w: u32, h: u32) -> String {
     format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
 }
 
-/// Stops Hyprland animating the window's moves and resizes: growing for the library must not slide or stretch the
-/// pocket player (a value of "1" is accepted but does nothing; "true" works).
-pub fn no_anim_cmd(addr: &str) -> String {
-    format!(r#"dispatch hl.dsp.window.set_prop({{ prop = "no_anim", value = "true", window = "address:{addr}" }})"#)
+pub fn set_prop_cmd(addr: &str, prop: &str, value: &str) -> String {
+    format!(r#"dispatch hl.dsp.window.set_prop({{ prop = "{prop}", value = "{value}", window = "address:{addr}" }})"#)
+}
+
+/// The player draws its own body, rounded corners and shadow on a transparent window, so the compositor's
+/// decorations would frame it in a rectangle: no border, shadow, blur behind the clear margin, dimming or
+/// inactive fade. No move/resize animation either, so growing for the library doesn't slide or stretch it.
+/// Hyprland has no per-window rounding toggle; with no border, shadow or blur there is nothing for it to round.
+pub fn plain_look_cmd(addr: &str) -> String {
+    const PROPS: [(&str, &str); 9] = [
+        ("no_anim", "true"), // "1" is accepted but does nothing; "true" works
+        ("border_size", "0"),
+        ("no_shadow", "true"),
+        ("no_blur", "true"),
+        ("no_dim", "true"),
+        ("opacity", "1.0"),
+        ("opacity_override", "true"),
+        ("opacity_inactive", "1.0"),
+        ("opacity_inactive_override", "true"),
+    ];
+    let cmds: Vec<String> = PROPS.iter().map(|(p, v)| set_prop_cmd(addr, p, v)).collect();
+    format!("[[BATCH]]{}", cmds.join(";"))
 }
 
 /// Resizes to w×h around the window's centre, where a window rule placed it.
@@ -105,16 +123,16 @@ pub fn resize_exact(w: u32, h: u32) -> io::Result<()> {
     }
 }
 
-/// Once our window is mapped (waiting up to 2 s for Hyprland to list it): turns off its move and resize animations
+/// Once our window is mapped (waiting up to 10 s: a cold start alone took 1.9 s in the Task 1 spike): drops the compositor's decorations
 /// (its opening animation has played by then) and gives it w×h around the centre a window rule placed it at.
 /// Blocks: run it on a thread of its own.
 pub fn fit_when_mapped(w: u32, h: u32) -> io::Result<()> {
     if !available() {
         return Ok(());
     }
-    for _ in 0..40 {
+    for _ in 0..200 {
         if let Some(c) = own() {
-            send(&no_anim_cmd(&c.address))?;
+            send(&plain_look_cmd(&c.address))?;
             return if c.size == (w, h) { Ok(()) } else { send(&fit_cmd(&c, w, h)) };
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -157,8 +175,27 @@ mod tests {
     }
 
     #[test]
-    fn no_anim_cmd_exact() {
-        assert_eq!(no_anim_cmd("0xabc"), r#"dispatch hl.dsp.window.set_prop({ prop = "no_anim", value = "true", window = "address:0xabc" })"#);
+    fn set_prop_cmd_exact() {
+        assert_eq!(set_prop_cmd("0xabc", "no_anim", "true"), r#"dispatch hl.dsp.window.set_prop({ prop = "no_anim", value = "true", window = "address:0xabc" })"#);
+    }
+
+    #[test]
+    fn plain_look_drops_every_decoration() {
+        let cmd = plain_look_cmd("0xabc");
+        assert!(cmd.starts_with("[[BATCH]]"));
+        let sent: Vec<&str> = cmd.trim_start_matches("[[BATCH]]").split(';').collect();
+        let want = [
+            ("no_anim", "true"),
+            ("border_size", "0"),
+            ("no_shadow", "true"),
+            ("no_blur", "true"),
+            ("no_dim", "true"),
+            ("opacity", "1.0"),
+            ("opacity_override", "true"),
+            ("opacity_inactive", "1.0"),
+            ("opacity_inactive_override", "true"),
+        ];
+        assert_eq!(sent, want.iter().map(|(p, v)| set_prop_cmd("0xabc", p, v)).collect::<Vec<_>>());
     }
 
     #[test]
