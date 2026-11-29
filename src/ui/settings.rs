@@ -146,7 +146,15 @@ impl App {
             // leveling applies from the next song loaded
             Row::Leveling => s.leveling = !s.leveling,
             Row::Visualizer => s.visualizer = !s.visualizer,
-            Row::OnlineLyrics => s.online_lyrics = !s.online_lyrics,
+            Row::OnlineLyrics => {
+                s.online_lyrics = !s.online_lyrics;
+                // turned on: look the song up now rather than at the next one
+                if s.online_lyrics && let Some(i) = self.now {
+                    self.lyrics = None;
+                    self.save_settings();
+                    return self.lyrics_for(i);
+                }
+            }
         }
         self.send(Command::Fx { vinyl: self.settings.vinyl_audio, crackle: self.settings.crackle, clicks: self.settings.clicks });
         self.save_settings();

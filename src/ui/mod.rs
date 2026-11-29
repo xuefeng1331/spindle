@@ -84,6 +84,12 @@ pub struct App {
     /// While the record is held: whether it was playing when the hand landed.
     held_while_playing: Option<bool>,
     hold: Option<nowplaying::Hold>,
+    /// The playing song's lyrics: None while looking, then (its path, the lyrics or None when there are none).
+    lyrics: Option<(PathBuf, Option<crate::lyrics::Lyrics>)>,
+    /// The library screen shows the lyrics instead of the songs (`l`).
+    show_lyrics: bool,
+    /// The lyric lines cut to fit the pocket screen.
+    lyric_fitted: Vec<String>,
     spectrum: vis::Spectrum,
     bands: [f32; vis::BANDS],
     volume_shown: Option<Instant>,
@@ -126,6 +132,8 @@ pub enum Message {
     LibScroll(f32),
     LibFolder(usize),
     LibPlaylist(usize),
+    /// A song's lyrics were looked up, and their lines fitted to the pocket screen.
+    Lyrics(PathBuf, crate::lyrics::Found, Vec<String>),
     /// A right-click on a row of the pocket list or of the library: add its song to a playlist.
     RightPick(usize),
     LibRightPick(usize),
@@ -227,6 +235,9 @@ fn boot() -> (App, Task<Message>) {
         labels: HashMap::new(),
         held_while_playing: None,
         hold: None,
+        lyrics: None,
+        show_lyrics: false,
+        lyric_fitted: Vec::new(),
         spectrum: vis::Spectrum::new(crate::audio::output::RATE),
         bands: [0.0; vis::BANDS],
         volume_shown: None,
@@ -320,7 +331,18 @@ impl App {
         }
         match a {
             Action::ToggleExpand => return self.toggle_expand(),
-            Action::Search if lib => return iced::widget::operation::focus(library_view::SEARCH),
+            Action::Lyrics => {
+                self.show_lyrics = !self.show_lyrics || !self.drawn_expanded();
+                if self.show_lyrics && !self.expanded {
+                    return self.toggle_expand();
+                }
+            }
+            Action::Up | Action::Down | Action::Select if lib && self.show_lyrics => {}
+            Action::Back if lib && self.show_lyrics => self.show_lyrics = false,
+            Action::Search if lib => {
+                self.show_lyrics = false;
+                return iced::widget::operation::focus(library_view::SEARCH);
+            }
             Action::Search => {
                 self.focus_search = true;
                 return self.toggle_expand();
@@ -350,7 +372,6 @@ impl App {
                 self.send(Command::Mute(self.muted));
                 self.volume_shown = Some(Instant::now());
             }
-            // lyrics arrive in Task 23
             _ => {}
         }
         Task::none()
@@ -487,8 +508,24 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::LibPick(i) => app.lib_cursor.sel = i,
         Message::LibPlay(i) => return app.lib_play(i),
         Message::LibScroll(px) => app.lib_scroll(px),
-        Message::LibFolder(f) => app.show_folder(f),
-        Message::LibPlaylist(p) => app.show_playlist(p),
+        Message::LibFolder(f) => {
+            app.show_lyrics = false;
+            app.show_folder(f);
+        }
+        Message::LibPlaylist(p) => {
+            app.show_lyrics = false;
+            app.show_playlist(p);
+        }
+        Message::Lyrics(path, found, fitted) => {
+            if app.now.is_some_and(|n| app.library.tracks[n].path == path) {
+                app.lyric_fitted = fitted;
+                let lyrics = match found {
+                    crate::lyrics::Found::Lyrics(l) if !l.lines.is_empty() => Some(l),
+                    _ => None,
+                };
+                app.lyrics = Some((path, lyrics));
+            }
+        }
         Message::RightPick(i) => {
             app.set_sel(i);
             return app.act(Action::AddToPlaylist);
@@ -541,6 +578,7 @@ fn view(app: &App) -> Element<'_, Message> {
         length_secs: app.length_secs(),
         accent: colourway.palette().accent,
         volume: app.volume_shown.filter(|t| t.elapsed() < VOLUME_SHOWN).map(|_| (app.volume, app.muted)),
+        line: app.lyric_line(pos),
         expanded,
     };
     let screen: Element<'_, Message> = if app.screen == PocketScreen::NowPlaying {

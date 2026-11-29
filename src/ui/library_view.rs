@@ -82,6 +82,9 @@ impl App {
     }
 
     pub(super) fn lib_move(&mut self, n: i32) {
+        if self.show_lyrics {
+            return;
+        }
         self.lib_cursor = self.lib_cursor.moved(n, self.lib_len(), VISIBLE);
     }
 
@@ -201,7 +204,37 @@ impl App {
             .into()
     }
 
+    /// The playing song's lyrics in place of the list (`l`): the line being sung in the accent, kept a few lines
+    /// from the top.
+    fn lyrics_panel(&self, accent: Color) -> Element<'_, Message> {
+        let note = |s: &str| -> Element<'_, Message> { container(text(s.to_string()).size(12).color(ink(0.6)).center()).center(Length::Fill).padding(12).into() };
+        let body = match (&self.lyrics, self.now) {
+            (_, None) => note("Nothing playing."),
+            (None, _) => note("Looking for lyrics…"),
+            (Some((_, None)), _) if self.settings.online_lyrics => note("No lyrics for this song."),
+            (Some((_, None)), _) => note("No lyrics for this song.\nOnline lyrics are off in Settings."),
+            (Some((_, Some(l))), _) => {
+                let cur = l.line_at(self.pos_secs());
+                let first = cur.unwrap_or(0).saturating_sub(5);
+                let lines = l.lines.iter().enumerate().skip(first).take(20).map(|(i, (_, words))| {
+                    let now = cur == Some(i);
+                    text(words.clone())
+                        .size(12.5)
+                        .line_height(LineHeight::Relative(1.55))
+                        .font(weight(if now { font::Weight::Bold } else { font::Weight::Medium }))
+                        .color(if now { accent } else { ink(0.55) })
+                        .into()
+                });
+                container(column(lines)).padding(Padding { top: 10.0, right: 12.0, bottom: 0.0, left: 14.0 }).into()
+            }
+        };
+        container(body).width(Length::Fill).height(Length::Fill).clip(true).into()
+    }
+
     fn songs(&self, accent: Color) -> Element<'_, Message> {
+        if self.show_lyrics {
+            return self.lyrics_panel(accent);
+        }
         let len = self.lib_len();
         let c = self.lib_cursor;
         let body: Element<'_, Message> = if let Some(p) = self.confirm_delete.filter(|&p| self.lib_playlist_shown() == Some(p)) {

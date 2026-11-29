@@ -6,6 +6,7 @@ use crate::config::{QueueSource, save};
 use crate::library::loudness::{analyse_missing, track_gain_db};
 use crate::library::{Library, cache, scan};
 use crate::palette::Colourway;
+use crate::lyrics;
 use crate::queue::Queue;
 use iced::Task;
 use iced::widget::image::Handle;
@@ -99,7 +100,42 @@ impl App {
         self.send(Command::Load { path: self.library.tracks[i].path.clone(), start_secs, gain_db: self.gain(i), play });
         self.now = Some(i);
         self.busy();
-        self.label_for(i)
+        self.song_changed(i)
+    }
+
+    /// A new song: its label and its lyrics, both made in the background.
+    fn song_changed(&mut self, i: usize) -> Task<Message> {
+        Task::batch([self.label_for(i), self.lyrics_for(i)])
+    }
+
+    /// Looks up song `i`'s lyrics (the network, when online lookup is on, only off the UI thread).
+    pub(super) fn lyrics_for(&mut self, i: usize) -> Task<Message> {
+        let t = &self.library.tracks[i];
+        if self.lyrics.as_ref().is_some_and(|(p, _)| *p == t.path) {
+            return Task::none();
+        }
+        self.lyrics = None;
+        let (path, title, artist, secs) = (t.path.clone(), t.title.clone(), t.artist.clone(), t.duration_secs);
+        let (cache, online) = (self.paths.cache.clone(), self.settings.online_lyrics);
+        Task::perform(
+            async move {
+                let found = lyrics::lookup(&path, &title, artist.as_deref(), secs, &cache, online, &lyrics::lrclib::fetch);
+                // cut with "…" to the screen's width here, not while drawing every frame
+                let fitted = match &found {
+                    lyrics::Found::Lyrics(l) => l.lines.iter().map(|(_, words)| label::fit_line(words, 10.0, 500, TEXT_W)).collect(),
+                    lyrics::Found::None => Vec::new(),
+                };
+                (path, found, fitted)
+            },
+            |(path, found, fitted)| Message::Lyrics(path, found, fitted),
+        )
+    }
+
+    /// The lyric line being sung now.
+    pub(super) fn lyric_line(&self, pos: f64) -> Option<String> {
+        let l = self.lyrics.as_ref()?.1.as_ref()?;
+        let i = l.line_at(pos)?;
+        Some(self.lyric_fitted.get(i).unwrap_or(&l.lines[i].1).clone())
     }
 
     /// The songs a source plays, in order, and the source itself. Without one: the song's own folder.
@@ -220,7 +256,7 @@ impl App {
                         q.advance();
                     }
                     self.now = Some(i);
-                    label = self.label_for(i);
+                    label = self.song_changed(i);
                 }
                 self.preload_next();
                 label

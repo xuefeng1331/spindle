@@ -64,6 +64,8 @@ pub struct NowPlaying {
     pub accent: Color,
     /// Shown instead of title and artist for a moment after the volume changes.
     pub volume: Option<(f32, bool)>,
+    /// The lyric line being sung, under the artist.
+    pub line: Option<String>,
     pub expanded: bool,
 }
 
@@ -72,6 +74,9 @@ const SEMIBOLD: Font = Font { family: font::Family::Name(super::FAMILY), weight:
 /// The screen's text and bar, laid over the panel (the record is its own layer above the title).
 pub fn view<'a>(np: NowPlaying) -> Element<'a, Message> {
     let line = |s: String, size: f32, lh: f32| text(s).size(size).line_height(LineHeight::Relative(lh)).wrapping(Wrapping::None).width(Length::Fill).align_x(Horizontal::Center);
+    // a lyric line needs 12 px the screen doesn't have: the lines above and below it close up to make room
+    let tight = np.line.is_some() && np.volume.is_none();
+    let lh = |normal: f32| if tight { 1.0 } else { normal };
     let middle: Element<'a, Message> = match np.volume {
         Some((v, muted)) => column![
             line(if muted { "Muted".into() } else { format!("Volume {} %", (v * 100.0).round()) }, 13.0, 1.15).font(SEMIBOLD),
@@ -79,13 +84,19 @@ pub fn view<'a>(np: NowPlaying) -> Element<'a, Message> {
                 .center_x(Length::Fill),
         ]
         .into(),
-        None => column![line(np.title, 13.0, 1.15).font(SEMIBOLD), line(np.artist, 11.0, 1.3).color(Color { a: 0.7, ..SCREEN_TEXT })].into(),
+        None => {
+            let lyric: Element<'a, Message> = match np.line.filter(|_| tight) {
+                Some(l) => container(line(l, 10.0, 1.2).color(Color { a: 0.55, ..SCREEN_TEXT })).clip(true).into(),
+                None => Space::new().into(),
+            };
+            column![line(np.title, 13.0, lh(1.15)).font(SEMIBOLD), line(np.artist, 11.0, lh(1.3)).color(Color { a: 0.7, ..SCREEN_TEXT }), lyric].into()
+        }
     };
     let bottom: Element<'a, Message> = if np.length_secs > 0.0 {
         let times = row![
-            tabular(clock(np.pos_secs)),
+            tabular(clock(np.pos_secs), lh(1.3)),
             Space::new().width(Length::Fill),
-            tabular(format!("-{}", clock(np.length_secs - np.pos_secs))),
+            tabular(format!("-{}", clock(np.length_secs - np.pos_secs)), lh(1.3)),
         ];
         column![
             canvas(Bar { frac: (np.pos_secs / np.length_secs).clamp(0.0, 1.0) as f32, accent: np.accent, length_secs: np.length_secs })
@@ -106,11 +117,11 @@ pub fn view<'a>(np: NowPlaying) -> Element<'a, Message> {
 }
 
 /// Times in fixed-width cells, so the digits don't shift as they count (Barlow's figures are proportional).
-fn tabular<'a>(s: String) -> Element<'a, Message> {
+fn tabular<'a>(s: String, lh: f32) -> Element<'a, Message> {
     const SIZE: f32 = 9.0;
     let cell = |c: char| {
         let w = if c.is_ascii_digit() { 0.51 } else { 0.36 };
-        text(c.to_string()).size(SIZE).color(Color { a: 0.65, ..SCREEN_TEXT }).width(Length::Fixed(w * SIZE)).align_x(Horizontal::Center)
+        text(c.to_string()).size(SIZE).line_height(LineHeight::Relative(lh)).color(Color { a: 0.65, ..SCREEN_TEXT }).width(Length::Fixed(w * SIZE)).align_x(Horizontal::Center)
     };
     row(s.chars().map(|c| cell(c).into())).into()
 }
