@@ -7,21 +7,13 @@ A local music player for Hyprland that looks and feels like a pocket player: an 
 ```sh
 cargo build --release
 install -Dm755 target/release/spindle ~/.local/bin/spindle
+install -Dm644 assets/spindle.desktop ~/.local/share/applications/spindle.desktop
+cp -r assets/icons/hicolor ~/.local/share/icons/
 ```
 
 Needs Rust 1.88 or newer, PipeWire, libopus, and a GPU with Vulkan or OpenGL.
 
-A launcher entry, `~/.local/share/applications/spindle.desktop`:
-
-```ini
-[Desktop Entry]
-Type=Application
-Name=Spindle
-Comment=Music player
-Exec=spindle
-StartupWMClass=spindle
-Categories=AudioVideo;Audio;Player;
-```
+Spindle then shows in your app launcher, and in your bar or dock, with its icon. If your launcher doesn't look in `~/.local/bin`, put the full path on the entry's `Exec=` line. The icon's source is `assets/icons/hicolor/scalable/apps/spindle.svg`, with a bolder drawing for 16–32 px in `assets/icons/spindle-small.svg`.
 
 ## Hyprland
 
@@ -42,9 +34,11 @@ hl.window_rule({
 
 Leave the size and rounding out: Spindle sets its own size (336×609, or 1020×609 expanded) once its window appears, rounds the window like its body, resizes it with the body as the library slides (so it keeps its shadow), and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle sets the same things for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
 
+The window only floats, at its own size. A toggle-floating, fullscreen or maximize bind puts it straight back where it was, its border can't be dragged, and a keyboard resize bind springs back.
+
 ## Using it
 
-Grab the record and turn it to scrub. The click wheel scrolls with the mouse wheel, the touchpad or a circular drag on its ring; its four buttons are Menu, previous, next and play/pause, and the centre button opens or plays. The ↻ in the now-playing screen's corner is repeat: click it, press r, or hold the centre button on that screen to go Off → All → One (faint when off, a 1 inside for one song). Right-click a song to add it to a playlist.
+Grab the record and turn it to scrub. The click wheel scrolls with the mouse wheel, the touchpad or a circular drag on its ring; its four buttons are Menu, previous, next and play/pause, and the centre button opens or plays. The ↻ in the now-playing screen's corner is repeat: click it, press r, or hold the centre button on that screen to go Off → All → One (faint when off, a 1 inside for one song). The ⏻ in the other corner quits Spindle. Right-click a song to add it to a playlist.
 
 | Key | Does |
 |---|---|

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Spindle
+GenericName=Music Player
+Comment=Play your local music on a pocket player with a spinning record
+Exec=spindle
+Icon=spindle
+Terminal=false
+StartupWMClass=spindle
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;vinyl;record;
