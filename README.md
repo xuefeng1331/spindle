@@ -9,7 +9,7 @@ cargo build --release
 install -Dm755 target/release/spindle ~/.local/bin/spindle
 ```
 
-Needs Rust 1.88 or newer, PipeWire, and a GPU with Vulkan or OpenGL.
+Needs Rust 1.88 or newer, PipeWire, libopus, and a GPU with Vulkan or OpenGL.
 
 A launcher entry, `~/.local/share/applications/spindle.desktop`:
 
@@ -87,5 +87,7 @@ Lyrics come from a `.lrc` file next to the song first, then from [LRCLIB](https:
 `spindle --perf 30` runs the player normally and prints one line after 30 s: launch time, frame rate, the worst frame, the worst audio callback, late callbacks, underruns and memory. The measured budgets are in `docs/spike-results.md`.
 
 ## Licence
+
+Spindle is under the MIT License (`LICENSE`), © 2026 雪風 / xuefeng1331.
 
 The UI typeface is Barlow Semi Condensed by Jeremy Tribby, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Chinese, Japanese, Korean and emoji come from your system fonts.
