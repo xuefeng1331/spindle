@@ -1,11 +1,12 @@
 //! The anodized aluminium body: drop shadow, 160° gradient, vertical brush lines, inner light and shade,
 //! and the screens' bezels with their blank LCD panels. Drawn once into a cache.
 use super::Message;
+use super::draw::{blurred, grow, linear, rounded, shrink};
 use super::geometry::{self as g, BODY_RADIUS};
 use crate::palette::{Colourway, SCREEN_BEZEL, SCREEN_BOTTOM, SCREEN_TOP};
 use iced::mouse::{self, Button, Cursor};
-use iced::widget::canvas::{self, Event, Frame, Path, Stroke, gradient::Linear, path::Arc};
-use iced::{Color, Point, Radians, Rectangle, Renderer, Size, Theme, Vector};
+use iced::widget::canvas::{self, Event, Frame, Path, Stroke, path::Arc};
+use iced::{Color, Point, Radians, Rectangle, Renderer, Size, Theme};
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -57,20 +58,11 @@ fn paint(f: &mut Frame, colourway: Colourway, expanded: bool) {
 }
 
 /// The mockup's `0 18px 30px -14px rgba(20,25,35,.5)`: a box 14 px smaller than the body, 18 px lower, blurred.
-/// The canvas has no blur, so nested rounded fills build the Gaussian edge, ending inside the window's margin.
+/// σ 11 rather than CSS's 15 so it fades out inside the window's margin instead of being cut at the window edge.
 fn shadow(f: &mut Frame, body: Rectangle) {
     let core = Rectangle { y: body.y + 14.0 + 18.0, ..shrink(body, 14.0) };
-    let (sigma, step) = (11.0_f32, 1.0_f32);
-    let target = |e: f32| 0.5 * 0.5 * erfc(e / (sigma * std::f32::consts::SQRT_2));
-    let mut below = 0.0; // coverage already laid down by the larger layers
-    let mut e = g::MARGIN - (core.y + core.height - body.y - body.height); // the margin left below the core
-    while e > -3.0 * sigma {
-        let want = target(e - step / 2.0);
-        let a = 1.0 - (1.0 - want) / (1.0 - below);
-        f.fill(&rounded(grow(core, e), (16.0 + e).max(0.0)), Color::from_rgba(20.0 / 255.0, 25.0 / 255.0, 35.0 / 255.0, a));
-        below = want;
-        e -= step;
-    }
+    let room = g::MARGIN - (core.y + core.height - body.y - body.height); // the margin left below the core
+    blurred(f, Color::from_rgba8(20, 25, 35, 0.5), 11.0, room, |e| rounded(grow(core, e), (16.0 + e).max(0.0)));
 }
 
 /// Vertical 1 px lines every 3 px, trimmed to the rounded corners.
@@ -114,44 +106,4 @@ fn side(r: Rectangle, radius: f32, top: bool) -> Path {
             arc(b, Point::new(l, y), FRAC_PI_2, PI - FRAC_PI_4);
         }
     })
-}
-
-/// A CSS-style linear gradient at `deg` (0 = up, 90 = right) across `r`, with the CSS gradient-line length.
-fn linear(r: Rectangle, deg: f32, stops: &[(f32, Color)]) -> Linear {
-    let (s, c) = deg.to_radians().sin_cos();
-    let half = (r.width * s.abs() + r.height * c.abs()) / 2.0;
-    let dir = Vector::new(s, -c) * half;
-    stops.iter().fold(Linear::new(r.center() - dir, r.center() + dir), |l, &(at, colour)| l.add_stop(at, colour))
-}
-
-fn rounded(r: Rectangle, radius: f32) -> Path {
-    Path::rounded_rectangle(r.position(), r.size(), radius.into())
-}
-
-fn shrink(r: Rectangle, by: f32) -> Rectangle {
-    grow(r, -by)
-}
-
-fn grow(r: Rectangle, by: f32) -> Rectangle {
-    Rectangle::new(Point::new(r.x - by, r.y - by), Size::new(r.width + 2.0 * by, r.height + 2.0 * by))
-}
-
-/// Complementary error function (Abramowitz–Stegun 7.1.26, error < 1.5e-7).
-fn erfc(x: f32) -> f32 {
-    let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
-    let y = t * (0.254_829_6 + t * (-0.284_496_7 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4))));
-    let v = y * (-x * x).exp();
-    if x >= 0.0 { v } else { 2.0 - v }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn erfc_matches_known_values() {
-        for (x, want) in [(0.0, 1.0), (0.5, 0.479_500), (1.0, 0.157_299), (-1.0, 1.842_701), (2.0, 0.004_678)] {
-            assert!((erfc(x) - want).abs() < 1e-5, "erfc({x}) = {}", erfc(x));
-        }
-    }
 }
