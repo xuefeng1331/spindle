@@ -80,7 +80,7 @@ Measured 2026-11-29 with `spindle --perf <secs>`, a release build, in a nested H
 | Search < 2 ms (142 songs) | **Pass** | 12.5 µs, the worst of 20 (`cargo test --release --lib search -- --ignored --nocapture`). |
 | Search < 16 ms (50k songs) | **Pass** | 1.54 ms, the worst of 20. |
 | 0 underruns | **Pass** | `starved 0` in every run, including scrubbing, seeking, expanding and scrolling. |
-| Hand-to-sound < 30 ms | **Pass** | ≈ 16 ms (one 5.3 ms period + 10.7 ms output latency; see Audio above). |
+| Hand-to-sound < 30 ms | **Pass awake, miss after 30 s still** | ≈ 16 ms while the sound card is running (one 5.3 ms period + 10.7 ms output latency; see Audio above). After 30 s with the record still, Spindle stops the sound card to save power, and the first sound after that comes ~21–26 ms later while the device wakes: ≈ 37–42 ms for that first click, scrub or play. `SLEEP_AFTER` in `src/audio/engine.rs` sets the 30 s; a longer wait makes this rarer but costs ~190 wakeups/s of idle CPU while it runs. |
 | Callback worst case < 25 % of the period | **Pass** | 37–132 µs, 0.6–2.3 % of the 5.8 ms period. 0–1 late callbacks per run. |
 | Spindle's own memory (RssAnon) < 150 MB, 40-min mix | **Pass** | 41.8 MB while playing the 52:44 mix "NST - 20k Nhạc Lộn Xộn Vol.12" for 60 s, flat (+8 kB per 10 s). Total RSS 214–230 MB, of which ~143 MB is the GPU driver's mapped libraries and ~30 MB shared memory (the budget was changed to RssAnon by the user on 2026-11-29). |
 | Tags scan < 1 s | **Pass** | 34–44 ms warm for 144 songs (Task 5); first scan with covers 196 ms (Task 6). |
