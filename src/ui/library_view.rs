@@ -98,18 +98,24 @@ impl App {
 
     pub(super) fn set_query(&mut self, q: String) {
         self.results = if q.trim().is_empty() { Vec::new() } else { self.library.search.search(&q) };
+        // results start at their top; leaving the search goes back to the row it began on
+        if self.query.is_empty() && !q.is_empty() {
+            self.browsing = self.lib_cursor;
+        }
+        self.lib_cursor = if q.is_empty() && !self.query.is_empty() { self.browsing } else { Default::default() };
         self.query = q;
-        self.lib_cursor = Default::default();
     }
 
     pub(super) fn show_folder(&mut self, f: usize) {
         self.lib_folder = Some(f);
         self.lib_playlist = None;
+        self.browsing = Default::default();
         self.set_query(String::new());
     }
 
     pub(super) fn show_playlist(&mut self, p: usize) {
         self.lib_playlist = Some(p);
+        self.browsing = Default::default();
         self.set_query(String::new());
     }
 

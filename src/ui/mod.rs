@@ -63,6 +63,8 @@ pub struct App {
     query: String,
     results: Vec<usize>,
     lib_cursor: ListCursor,
+    /// Where the cursor was when a search began, to go back to when it's left.
+    browsing: ListCursor,
     lib_scroll_px: f32,
     /// The playlists (sorted by name) and their songs' library indices (None: the file isn't in the library).
     playlists: Vec<crate::playlist::Playlist>,
@@ -277,6 +279,7 @@ fn new_app(
         query: String::new(),
         results: Vec::new(),
         lib_cursor: ListCursor::default(),
+        browsing: ListCursor::default(),
         lib_scroll_px: 0.0,
         playlists: Vec::new(),
         playlist_songs: Vec::new(),

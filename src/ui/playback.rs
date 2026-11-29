@@ -507,6 +507,26 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_search_goes_back_to_the_row_you_were_on() {
+        let (mut app, music) = app_with("search-back", |m| ResumeState { track: Some(m.join("02.mp3")), ..ResumeState::default() });
+        let _ = app.resume_playback();
+        app.expanded = true;
+        app.show_playing();
+        let was = app.lib_cursor;
+        assert_eq!(app.lib_entry(was.sel), Some(app.index_of(&music.join("02.mp3"))), "on the playing song");
+        app.set_query("0".into());
+        assert_eq!(app.lib_cursor.sel, 0, "results start at the top");
+        let _ = app.act(super::super::keys::Action::Back);
+        assert!(app.query.is_empty());
+        assert_eq!(app.lib_cursor, was, "back where it was");
+        app.set_query("0".into());
+        app.set_query(String::new());
+        assert_eq!(app.lib_cursor, was, "and the same when the search is typed away");
+        app.show_folder(0);
+        assert_eq!(app.lib_cursor.sel, 0, "another folder starts at its top");
+    }
+
+    #[test]
     fn a_dead_song_on_resume_stays_paused() {
         let (mut app, music) = app_with("dead-resume", |m| ResumeState { track: Some(m.join("01.mp3")), ..ResumeState::default() });
         std::fs::remove_file(music.join("01.mp3")).unwrap(); // deleted since the last scan
