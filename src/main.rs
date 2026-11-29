@@ -18,7 +18,10 @@ fn main() {
         }
         return;
     }
-    println!("spindle");
+    if let Err(e) = spindle::ui::run() {
+        eprintln!("spindle: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// `spindle --play [--muted] <file>…`: plays the files gaplessly without a window. Type p (pause/resume), t (tick),
