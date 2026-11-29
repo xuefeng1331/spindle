@@ -1,5 +1,5 @@
 //! Hyprland IPC over its Unix socket: find our own window, then move and resize it exactly.
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,10 +83,23 @@ pub fn resize_cmd(addr: &str, w: u32, h: u32) -> String {
     format!(r#"dispatch hl.dsp.window.resize({{ x = {w}, y = {h}, "exact", window = "address:{addr}" }})"#)
 }
 
+/// Pins the window's smallest and largest size to w×h, so a drag on its border or the resize mouse bind can't
+/// change it. Our own "exact" resizes still go through (checked in a nested Hyprland 0.57).
+pub fn lock_cmds(addr: &str, w: u32, h: u32) -> [String; 2] {
+    let size = format!("{w} {h}");
+    [set_prop_cmd(addr, "min_size", &size), set_prop_cmd(addr, "max_size", &size)]
+}
+
+/// Floats the window; a window floated again goes back to where and how big it last floated.
+pub fn float_cmd(addr: &str) -> String {
+    format!(r#"dispatch hl.dsp.window.float({{ action = "enable", window = "address:{addr}" }})"#)
+}
+
 /// Resizes to w×h with the left edge at `x` (Hyprland's resize keeps the centre), in one batch so both land in
 /// the same frame: an old picture Hyprland shows until the new one comes is then still in the right place.
 pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32) -> String {
-    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
+    let [min, max] = lock_cmds(&c.address, w, h);
+    format!("[[BATCH]]{min};{max};{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
 }
 
 /// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
@@ -120,11 +133,56 @@ pub fn look_cmd(addr: &str, radius: u32) -> String {
     format!("[[BATCH]]{}", cmds.join(";"))
 }
 
-/// Resizes to w×h around the window's centre, where a window rule placed it.
+/// Floats the window (without a window rule it may have opened as a tile) and gives it w×h, locked, around the
+/// centre where a window rule or the layout placed it.
 pub fn fit_cmd(c: &Client, w: u32, h: u32) -> String {
     let x = c.at.0 + (c.size.0 as i32 - w as i32) / 2;
     let y = c.at.1 + (c.size.1 as i32 - h as i32) / 2;
-    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, y))
+    let [min, max] = lock_cmds(&c.address, w, h);
+    format!("[[BATCH]]{};{min};{max};{};{}", float_cmd(&c.address), resize_cmd(&c.address, w, h), move_cmd(&c.address, x, y))
+}
+
+/// Whether a line from Hyprland's event socket says window `addr` was floated (true) or tiled (false).
+pub fn floating_change(line: &str, addr: &str) -> Option<bool> {
+    let (window, floating) = line.strip_prefix("changefloatingmode>>")?.split_once(',')?;
+    (window == addr.trim_start_matches("0x")).then_some(floating == "1")
+}
+
+static TILED: AtomicBool = AtomicBool::new(false);
+
+/// Whether something has just tiled our window and `keep_floating` is floating it again.
+pub fn tiled() -> bool {
+    TILED.load(Ordering::Relaxed)
+}
+
+/// Takes the window out of fullscreen and out of maximized; a window that is neither stays as it is.
+pub fn windowed_cmd(addr: &str) -> String {
+    format!(
+        r#"[[BATCH]]dispatch hl.dsp.window.fullscreen({{ action = "unset", window = "address:{addr}" }});dispatch hl.dsp.window.fullscreen({{ mode = "maximized", action = "unset", window = "address:{addr}" }})"#
+    )
+}
+
+/// Floats window `addr` again whenever something tiles it (a toggle-floating bind, say), and takes it out of
+/// fullscreen or maximized: it is the player's body and can't be laid out any other way. Hyprland then puts it
+/// back where and how big it was. Blocks for as long as Hyprland runs: run it on a thread of its own.
+pub fn keep_floating(addr: &str) -> io::Result<()> {
+    let path = socket().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not on Hyprland"))?.with_file_name(".socket2.sock");
+    for line in BufReader::new(UnixStream::connect(path)?).lines() {
+        let line = line?;
+        // the event doesn't say whose window it is: undoing it on ours does nothing when it was another's
+        if line == "fullscreen>>1" {
+            send(&windowed_cmd(addr))?;
+        }
+        match floating_change(&line, addr) {
+            Some(false) => {
+                TILED.store(true, Ordering::Relaxed);
+                send(&float_cmd(addr))?;
+            }
+            Some(true) => TILED.store(false, Ordering::Relaxed),
+            None => {}
+        }
+    }
+    Ok(())
 }
 
 fn send(cmd: &str) -> io::Result<()> {
@@ -144,16 +202,17 @@ pub fn move_by(dx: i32, dy: i32) -> io::Result<()> {
     }
 }
 
-/// Sets our window's size exactly (window rules may have picked another). Does nothing off Hyprland.
-pub fn resize_exact(w: u32, h: u32) -> io::Result<()> {
+/// Gives our window w×h back, floating and locked, after something else resized it. Around its centre, since
+/// Hyprland's resize keeps the centre: it ends up where it was. Does nothing off Hyprland.
+pub fn refit(w: u32, h: u32) -> io::Result<()> {
     match own() {
-        Some(c) => send(&resize_cmd(&c.address, w, h)),
+        Some(c) => send(&fit_cmd(&c, w, h)),
         None => Ok(()),
     }
 }
 
 /// Once our window is mapped (waiting up to 10 s: a cold start alone took 1.9 s in the Task 1 spike): drops the compositor's decorations
-/// (its opening animation has played by then) and gives it w×h around the centre a window rule placed it at.
+/// (its opening animation has played by then) and gives it w×h, floating and locked, around the centre a window rule placed it at.
 /// Blocks: run it on a thread of its own.
 pub fn fit_when_mapped(w: u32, h: u32, radius: u32) -> io::Result<()> {
     let done = fit(w, h, radius);
@@ -175,7 +234,7 @@ fn fit(w: u32, h: u32, radius: u32) -> io::Result<()> {
     for _ in 0..200 {
         if let Some(c) = own() {
             send(&look_cmd(&c.address, radius))?;
-            return if c.size == (w, h) { Ok(()) } else { send(&fit_cmd(&c, w, h)) };
+            return send(&fit_cmd(&c, w, h));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -251,24 +310,57 @@ mod tests {
     }
 
     #[test]
-    fn first_fit_keeps_the_centre() {
+    fn first_fit_floats_locks_and_keeps_the_centre() {
         // the float-new-windows rule centres a 900×560 window at (510, 274)
         let c = Client { address: "0xabc".into(), at: (510, 274), size: (900, 560), monitor: 0 };
+        let [min, max] = lock_cmds("0xabc", 272, 454);
         assert_eq!(
             fit_cmd(&c, 272, 454),
-            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 272, 454) + ";" + &move_cmd("0xabc", 824, 327)
+            format!("[[BATCH]]{};{min};{max};{};{}", float_cmd("0xabc"), resize_cmd("0xabc", 272, 454), move_cmd("0xabc", 824, 327))
         );
     }
 
     #[test]
-    fn regrow_keeps_the_top_left_corner() {
+    fn regrow_keeps_the_top_left_corner_and_the_lock() {
         // Hyprland's resize keeps the centre; the move in the same batch puts the corner back before it draws
         let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454), monitor: 0 };
+        let [min, max] = lock_cmds("0xabc", 728, 454);
         assert_eq!(
             regrow_cmd(&c, 728, 454, 1274),
-            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313),
+            format!("[[BATCH]]{min};{max};{};{}", resize_cmd("0xabc", 728, 454), move_cmd("0xabc", 1274, 313)),
             "the shadow is left alone: the window is the body all the way"
         );
+    }
+
+    #[test]
+    fn the_lock_pins_the_smallest_and_largest_size() {
+        assert_eq!(
+            lock_cmds("0xabc", 336, 609),
+            [set_prop_cmd("0xabc", "min_size", "336 609"), set_prop_cmd("0xabc", "max_size", "336 609")]
+        );
+    }
+
+    #[test]
+    fn float_cmd_exact() {
+        assert_eq!(float_cmd("0xabc"), r#"dispatch hl.dsp.window.float({ action = "enable", window = "address:0xabc" })"#);
+    }
+
+    #[test]
+    fn windowed_undoes_fullscreen_and_maximized() {
+        assert_eq!(
+            windowed_cmd("0xabc"),
+            r#"[[BATCH]]dispatch hl.dsp.window.fullscreen({ action = "unset", window = "address:0xabc" });dispatch hl.dsp.window.fullscreen({ mode = "maximized", action = "unset", window = "address:0xabc" })"#
+        );
+    }
+
+    #[test]
+    fn only_our_window_s_floating_changes_count() {
+        // Hyprland's event socket names windows without the 0x
+        assert_eq!(floating_change("changefloatingmode>>560351ec76d0,0", "0x560351ec76d0"), Some(false));
+        assert_eq!(floating_change("changefloatingmode>>560351ec76d0,1", "0x560351ec76d0"), Some(true));
+        assert_eq!(floating_change("changefloatingmode>>55aa,0", "0x560351ec76d0"), None, "another window");
+        assert_eq!(floating_change("activewindow>>kitty,~", "0x560351ec76d0"), None);
+        assert_eq!(floating_change("changefloatingmode>>560351ec76d0", "0x560351ec76d0"), None, "cut short");
     }
 
     #[test]

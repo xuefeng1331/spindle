@@ -220,10 +220,15 @@ pub enum Flash {
 pub fn run() -> iced::Result {
     let (w, h) = geometry::pocket_window(); // a launch starts with the library closed
     let (pw, ph) = geometry::screen_px((w, h));
-    // the user's float-new-windows rule sizes every new window: take our size back once we're mapped
+    // the user's float-new-windows rule sizes every new window: take our size back once we're mapped, then stay
+    // floating for good
     std::thread::spawn(move || {
         if let Err(e) = hypr::fit_when_mapped(pw, ph, geometry::radius_px()) {
             eprintln!("spindle: can't size the window: {e}");
+            return;
+        }
+        if let Some(Err(e)) = hypr::own_address().map(|a| hypr::keep_floating(&a)) {
+            eprintln!("spindle: can't keep the window floating: {e}");
         }
     });
     iced::application(boot, update, view)
@@ -735,9 +740,15 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         Message::NameSubmitted => app.submit_name(),
         Message::Resized(size) => {
             app.win_w = size.width;
-            // something else resized it (a drag on its border): back to its size, where it is
-            if !app.drawer.moving() && geometry::resized_by_others((size.width, size.height), app.expanded) && hypr::fitted() {
-                return app.size_window(geometry::window(app.expanded).0);
+            // something else resized it (a keyboard resize bind): back to its size, where it is. Not while it's a
+            // tile for a moment: floating again puts it back by itself
+            if !app.drawer.moving() && geometry::resized_by_others((size.width, size.height), app.expanded) && hypr::fitted() && !hypr::tiled() {
+                let (w, h) = geometry::window(app.expanded);
+                let (pw, ph) = geometry::screen_px((w, h));
+                if let Err(e) = hypr::refit(pw, ph) {
+                    eprintln!("spindle: can't resize the window: {e}");
+                }
+                return window::latest().and_then(move |id| window::resize(id, Size::new(w, h)));
             }
         }
         Message::Tick => app.save_now_and_then(),
