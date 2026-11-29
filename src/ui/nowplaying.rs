@@ -1,4 +1,4 @@
-//! The now-playing screen: record, title and artist, progress bar, times, the repeat icon, and the volume overlay.
+//! The now-playing screen: record, title and artist, progress bar, times, the power and repeat icons, and the volume overlay.
 use super::keys::Action;
 use super::wheel::WheelButton;
 use super::{Message, geometry as g};
@@ -6,7 +6,7 @@ use crate::config::Repeat;
 use crate::palette::SCREEN_TEXT;
 use iced::alignment::Horizontal;
 use iced::mouse::{self, Cursor};
-use iced::widget::canvas::{Event, Frame, Path, Stroke, path::Arc};
+use iced::widget::canvas::{Event, Frame, LineCap, Path, Stroke, path::Arc};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{Space, canvas, column, container, mouse_area, row, stack, text};
 use iced::{Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size, Theme, font};
@@ -122,10 +122,38 @@ pub fn view<'a>(np: NowPlaying) -> Element<'a, Message> {
     let icon = canvas(RepeatIcon { repeat: np.repeat, accent: np.accent }).width(Length::Fixed(ICON)).height(Length::Fixed(ICON));
     let icon = mouse_area(container(icon).padding(5)).on_press(Message::Key(Action::Repeat)).interaction(mouse::Interaction::Pointer);
     let corner = Padding { top: panel.y + 8.0 + 2.0, left: panel.x + panel.width - 8.0 - 2.0 - (ICON + 10.0), ..Padding::ZERO };
-    stack![container(content).padding(Padding { top: panel.y + 8.0, left: panel.x + 8.0, ..Padding::ZERO }), container(icon).padding(corner)].into()
+    // top left, its mirror: a click quits
+    let power = canvas(PowerIcon).width(Length::Fixed(ICON)).height(Length::Fixed(ICON));
+    let power = mouse_area(container(power).padding(5)).on_press(Message::Quit).interaction(mouse::Interaction::Pointer);
+    let left = Padding { top: corner.top, left: panel.x + 8.0 + 2.0, ..Padding::ZERO };
+    stack![
+        container(content).padding(Padding { top: panel.y + 8.0, left: panel.x + 8.0, ..Padding::ZERO }),
+        container(icon).padding(corner),
+        container(power).padding(left),
+    ]
+    .into()
 }
 
 const ICON: f32 = 16.0;
+
+/// ⏻, as faint as the repeat icon when it's off.
+struct PowerIcon;
+
+impl canvas::Program<Message> for PowerIcon {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
+        use std::f32::consts::PI;
+        let mut f = Frame::new(renderer, bounds.size());
+        let (c, r) = (f.center(), 5.5);
+        let pen = Stroke::default().with_width(1.6).with_color(Color { a: 0.3, ..SCREEN_TEXT }).with_line_cap(LineCap::Round);
+        // the ring, open at the top where the bar comes down into it
+        let (from, to) = (-PI / 2.0 + 0.75, 1.5 * PI - 0.75);
+        f.stroke(&Path::new(|b| b.arc(Arc { center: c, radius: r, start_angle: iced::Radians(from), end_angle: iced::Radians(to) })), pen);
+        f.stroke(&Path::line(Point::new(c.x, c.y - r - 1.0), Point::new(c.x, c.y - 0.5)), pen);
+        vec![f.into_geometry()]
+    }
+}
 
 /// ↻: faint when off, in the accent when on, with a 1 inside when it repeats one song.
 struct RepeatIcon {
