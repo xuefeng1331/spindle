@@ -15,7 +15,7 @@ pub mod vis;
 pub mod wheel;
 
 use crate::audio::engine::{Command, Engine, EngineEvent, Snapshot};
-use crate::config::{Paths, ResumeState, Settings, load};
+use crate::config::{Paths, Repeat, ResumeState, Settings, load};
 use crate::hypr;
 use crate::mpris::{MprisCmd, MprisHandle};
 use crate::library::{Library, cache};
@@ -95,6 +95,10 @@ pub struct App {
     mpris: Option<MprisHandle>,
     mpris_rx: crossbeam_channel::Receiver<MprisCmd>,
     mpris_playing: Option<bool>,
+    mpris_order: Option<(bool, Repeat)>,
+    /// Ticks while anything moves: a window on another workspace gets no frames, and the media player still needs
+    /// to hear about pauses and positions.
+    ticks: crossbeam_channel::Receiver<Instant>,
     mpris_pos_at: Instant,
     /// Counts songs started, for MPRIS track ids.
     track_serial: u64,
@@ -158,6 +162,8 @@ pub enum Message {
     Resized(Size),
     /// A frame while something moves.
     Frame,
+    /// A tick while something moves, which comes even when the window isn't drawn.
+    Tick,
     /// `--perf`'s time is up: print the measurements.
     PerfDone,
     Quit,
@@ -282,6 +288,8 @@ fn new_app(
         mpris,
         mpris_rx,
         mpris_playing: None,
+        mpris_order: None,
+        ticks: crossbeam_channel::tick(Duration::from_millis(200)),
         mpris_pos_at: Instant::now(),
         track_serial: 0,
         load_play: false,
@@ -471,6 +479,11 @@ impl App {
     /// Tells the media player whether we're playing, and where, once a second while playing.
     fn sync_mpris(&mut self) {
         let Some(m) = &self.mpris else { return };
+        let order = (self.resume.shuffle, self.resume.repeat);
+        if self.mpris_order != Some(order) {
+            self.mpris_order = Some(order);
+            m.set_order(order.0, order.1);
+        }
         let playing = self.playing();
         let now = Instant::now();
         if self.mpris_playing != Some(playing) {
@@ -493,6 +506,21 @@ impl App {
             MprisCmd::Previous => self.prev(),
             MprisCmd::Seek(by) => self.seek(self.pos_secs() + by),
             MprisCmd::SetPosition(at) => self.seek(at),
+            MprisCmd::SetShuffle(on) => {
+                self.set_order(on, self.resume.repeat);
+                Task::none()
+            }
+            MprisCmd::SetRepeat(r) => {
+                self.set_order(self.resume.shuffle, r);
+                Task::none()
+            }
+            MprisCmd::Raise => {
+                let focused = hypr::own_address().ok_or_else(|| "no window".to_string()).and_then(|a| hypr::request(&hypr::focus_cmd(&a)).map_err(|e| e.to_string()));
+                if let Err(e) = focused {
+                    eprintln!("spindle: can't bring the window forward: {e}");
+                }
+                Task::none()
+            }
         }
     }
 
@@ -630,6 +658,7 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
                 return iced::widget::operation::focus(library_view::SEARCH);
             }
         }
+        Message::Tick => app.save_now_and_then(),
         Message::Frame => {
             app.frames.frame(Instant::now());
             app.save_now_and_then();
@@ -756,6 +785,7 @@ fn subscription(app: &App) -> Subscription<Message> {
     // frames only while something moves; a paused, still player draws nothing
     if app.animating() {
         subs.push(window::frames().map(|_| Message::Frame));
+        subs.push(Subscription::run_with(Feed("spindle-ticks", app.ticks.clone()), forward).map(|_| Message::Tick));
     }
     Subscription::batch(subs)
 }

@@ -67,6 +67,11 @@ pub fn regrow_cmd(c: &Client, w: u32, h: u32) -> String {
     format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
 }
 
+/// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
+pub fn focus_cmd(addr: &str) -> String {
+    format!(r#"dispatch hl.dsp.focus({{ window = "address:{addr}" }})"#)
+}
+
 pub fn set_prop_cmd(addr: &str, prop: &str, value: &str) -> String {
     format!(r#"dispatch hl.dsp.window.set_prop({{ prop = "{prop}", value = "{value}", window = "address:{addr}" }})"#)
 }
@@ -172,6 +177,11 @@ mod tests {
         assert_eq!(pick_own(CLIENTS, 4242), Some(Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454) }));
         assert_eq!(pick_own(CLIENTS, 7), None);
         assert_eq!(pick_own("not json", 4242), None);
+    }
+
+    #[test]
+    fn focus_cmd_exact() {
+        assert_eq!(focus_cmd("0x5f2a"), r#"dispatch hl.dsp.focus({ window = "address:0x5f2a" })"#);
     }
 
     #[test]

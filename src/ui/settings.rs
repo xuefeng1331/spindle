@@ -125,18 +125,12 @@ impl App {
                 return self.now.map_or_else(Task::none, |i| self.label_for(i));
             }
             Row::MusicFolder => return pick_folder(),
-            Row::Repeat | Row::Shuffle => {
-                if row == Row::Repeat {
-                    self.resume.repeat = next_repeat(self.resume.repeat);
-                } else {
-                    self.resume.shuffle = !self.resume.shuffle;
-                }
-                if let Some(q) = self.queue.as_mut() {
-                    q.set_repeat(self.resume.repeat);
-                    q.set_shuffle(self.resume.shuffle);
-                }
-                self.preload_next();
-                self.save_resume();
+            Row::Repeat => {
+                self.set_order(self.resume.shuffle, next_repeat(self.resume.repeat));
+                return Task::none();
+            }
+            Row::Shuffle => {
+                self.set_order(!self.resume.shuffle, self.resume.repeat);
                 return Task::none();
             }
             Row::Rescan => return self.start_rescan(),

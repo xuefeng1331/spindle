@@ -4,7 +4,8 @@ use crossbeam_channel::Sender;
 use iced::futures::channel::mpsc;
 use iced::futures::executor::LocalPool;
 use iced::futures::{StreamExt, future};
-use mpris_server::{Metadata, PlaybackStatus, Player, Time};
+use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player, Time};
+use crate::config::Repeat;
 use std::path::PathBuf;
 
 /// What the bar and lock screen show for the song.
@@ -29,6 +30,10 @@ pub enum MprisCmd {
     /// Seconds forward (negative: back).
     Seek(f64),
     SetPosition(f64),
+    SetShuffle(bool),
+    SetRepeat(Repeat),
+    /// Bring the window forward.
+    Raise,
 }
 
 enum Update {
@@ -36,6 +41,7 @@ enum Update {
     Playing(bool),
     Position(f64),
     Seeked(f64),
+    Order(bool, Repeat),
 }
 
 /// Spindle's side of the player, which runs on a thread of its own. Calls never block.
@@ -57,9 +63,22 @@ impl MprisHandle {
         let _ = self.tx.unbounded_send(Update::Position(secs));
     }
 
+    /// Shuffle and repeat, as the shell's widget shows them.
+    pub fn set_order(&self, shuffle: bool, repeat: Repeat) {
+        let _ = self.tx.unbounded_send(Update::Order(shuffle, repeat));
+    }
+
     /// Playback jumped (a seek): tells listeners at once.
     pub fn seeked(&self, secs: f64) {
         let _ = self.tx.unbounded_send(Update::Seeked(secs));
+    }
+}
+
+fn loop_status(r: Repeat) -> LoopStatus {
+    match r {
+        Repeat::Off => LoopStatus::None,
+        Repeat::One => LoopStatus::Track,
+        Repeat::All => LoopStatus::Playlist,
     }
 }
 
@@ -96,6 +115,7 @@ pub fn spawn(to_ui: Sender<MprisCmd>) -> MprisHandle {
                 .can_go_previous(true)
                 .can_seek(true)
                 .can_control(true)
+                .can_raise(true)
                 .build()
                 .await;
             let player = match built {
@@ -113,6 +133,19 @@ pub fn spawn(to_ui: Sender<MprisCmd>) -> MprisHandle {
             player.connect_pause(on(MprisCmd::Pause));
             player.connect_next(on(MprisCmd::Next));
             player.connect_previous(on(MprisCmd::Previous));
+            player.connect_raise(on(MprisCmd::Raise));
+            let ui = to_ui.clone();
+            player.connect_set_shuffle(move |_, on| {
+                let _ = ui.send(MprisCmd::SetShuffle(on));
+            });
+            let ui = to_ui.clone();
+            player.connect_set_loop_status(move |_, l| {
+                let _ = ui.send(MprisCmd::SetRepeat(match l {
+                    LoopStatus::None => Repeat::Off,
+                    LoopStatus::Track => Repeat::One,
+                    LoopStatus::Playlist => Repeat::All,
+                }));
+            });
             let ui = to_ui.clone();
             player.connect_seek(move |_, by| {
                 let _ = ui.send(MprisCmd::Seek(by.as_micros() as f64 / 1e6));
@@ -131,6 +164,10 @@ pub fn spawn(to_ui: Sender<MprisCmd>) -> MprisHandle {
                             player.set_position(time(secs));
                             player.seeked(time(secs)).await
                         }
+                        Update::Order(shuffle, repeat) => match player.set_shuffle(shuffle).await {
+                            Ok(()) => player.set_loop_status(loop_status(repeat)).await,
+                            e => e,
+                        },
                     };
                     if let Err(e) = sent {
                         eprintln!("spindle: media player update failed: {e}");
@@ -152,9 +189,13 @@ mod tests {
     use std::process::Command;
     use std::time::Duration;
 
+    /// The tests share one bus name, so they take turns.
+    static BUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     #[ignore = "needs its own session bus: dbus-run-session -- cargo test --lib mpris -- --ignored"]
     fn playerctl_sees_spindle() {
+        let _bus = BUS.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = crossbeam_channel::unbounded();
         let h = spawn(tx);
         h.set_meta(MprisMeta { title: "Sine A".into(), artist: Some("Spindle tests".into()), art: None, length_secs: 2.0, track_id: 1 });
@@ -168,5 +209,32 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::Pause));
         Command::new("playerctl").args(["-p", "spindle", "position", "30"]).status().unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::SetPosition(30.0)));
+    }
+
+    fn playerctl(args: &[&str]) -> String {
+        let out = Command::new("playerctl").args(["-p", "spindle"]).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    #[ignore = "needs its own session bus: dbus-run-session -- cargo test --lib mpris -- --ignored"]
+    fn shell_widget_controls_shuffle_loop_and_raise() {
+        let _bus = BUS.lock().unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let h = spawn(tx);
+        h.set_order(true, Repeat::All);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((playerctl(&["shuffle"]).as_str(), playerctl(&["loop"]).as_str()), ("On", "Playlist"), "Spindle's order shows");
+        playerctl(&["shuffle", "Off"]);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::SetShuffle(false)));
+        playerctl(&["loop", "Track"]);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::SetRepeat(Repeat::One)));
+        let busctl = |args: &[&str]| {
+            let out = Command::new("busctl").args(["--user"]).args(args).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(busctl(&["get-property", "org.mpris.MediaPlayer2.spindle", "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2", "CanRaise"]), "b true");
+        busctl(&["call", "org.mpris.MediaPlayer2.spindle", "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2", "Raise"]);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::Raise));
     }
 }

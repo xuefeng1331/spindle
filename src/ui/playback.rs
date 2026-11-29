@@ -2,7 +2,7 @@
 //! events, resume state, and the labels' background rendering.
 use super::{App, Message, label, record};
 use crate::audio::engine::{Command, EngineEvent};
-use crate::config::{QueueSource, save};
+use crate::config::{QueueSource, Repeat, save};
 use crate::library::loudness::{analyse_missing, track_gain_db};
 use crate::library::{Library, cache, scan};
 use crate::palette::Colourway;
@@ -202,6 +202,18 @@ impl App {
         let source = self.resume.source.clone();
         self.make_queue(song, source.as_ref());
         self.load(song, self.resume.position_secs, false)
+    }
+
+    /// Shuffle and repeat, from Settings or the shell's player widget: the queue follows at once.
+    pub(super) fn set_order(&mut self, shuffle: bool, repeat: Repeat) {
+        self.resume.shuffle = shuffle;
+        self.resume.repeat = repeat;
+        if let Some(q) = self.queue.as_mut() {
+            q.set_repeat(repeat);
+            q.set_shuffle(shuffle);
+        }
+        self.preload_next();
+        self.save_resume();
     }
 
     pub(super) fn play_pause(&mut self) -> Task<Message> {
@@ -459,7 +471,9 @@ impl App {
 mod tests {
     use super::super::{App, new_app};
     use crate::audio::engine::tests::{engine, fixture};
-    use crate::config::{Paths, ResumeState, Settings};
+    use crate::config::{Paths, Repeat, ResumeState, Settings};
+    use crate::mpris::MprisCmd;
+    use crate::queue::Queue;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -516,6 +530,18 @@ mod tests {
         let _ = app.play_pause();
         assert!(pump(&mut app, 1.0, App::playing), "Play starts the queue again");
         assert_eq!(app.now, app.index_of(&music.join("01.mp3")), "from its first song");
+    }
+
+    #[test]
+    fn shell_widget_shuffle_and_loop_change_the_queue() {
+        let (mut app, music) = app_with("widget-order", |m| ResumeState { track: Some(m.join("02.mp3")), ..ResumeState::default() });
+        let _ = app.resume_playback();
+        assert_eq!(app.queue.as_ref().and_then(Queue::peek_next), None, "Repeat off: nothing after the last song");
+        let _ = app.on_mpris(MprisCmd::SetRepeat(Repeat::All));
+        assert_eq!(app.resume.repeat, Repeat::All);
+        assert_eq!(app.queue.as_ref().and_then(Queue::peek_next), app.index_of(&music.join("01.mp3")), "the queue wraps now");
+        let _ = app.on_mpris(MprisCmd::SetShuffle(true));
+        assert!(app.resume.shuffle);
     }
 
     #[test]
