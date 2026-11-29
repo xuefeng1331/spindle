@@ -24,6 +24,11 @@ impl Playlist {
 }
 
 /// The playlist's file: `/` and NUL can't be in a file name, so they become `_`.
+/// The name a typed one is saved and listed under: a file name can't hold `/`, so a look-alike (∕) stands in for it.
+pub fn clean_name(typed: &str) -> String {
+    typed.replace('/', "\u{2215}").replace('\0', "").trim().to_string()
+}
+
 pub fn file_name(name: &str) -> String {
     format!("{}.m3u8", name.replace(['/', '\0'], "_"))
 }
@@ -153,6 +158,18 @@ mod tests {
         assert_eq!(list(&dir).len(), 2);
         create(&dir, "c").unwrap();
         assert_eq!(list(&dir)[2], Playlist { name: "c".into(), paths: vec![] });
+    }
+
+    #[test]
+    fn a_name_is_listed_as_it_was_saved() {
+        let dir = tmp("names");
+        for typed in ["AC/DC", " Lo-fi / study ", "a\0b"] {
+            let name = clean_name(typed);
+            create(&dir, &name).unwrap();
+            assert!(list(&dir).iter().any(|p| p.name == name), "{typed:?} saved as {name:?}");
+        }
+        assert_eq!(clean_name("AC/DC"), "AC\u{2215}DC", "a slash look-alike, so the name still reads as typed");
+        assert_eq!(clean_name("  "), "");
     }
 
     #[test]

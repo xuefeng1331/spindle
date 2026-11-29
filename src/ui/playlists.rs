@@ -120,7 +120,8 @@ impl App {
 
     pub(super) fn submit_name(&mut self) {
         let Some(n) = self.naming.clone() else { return };
-        let name = n.text.trim().to_string();
+        // the name it will be listed under, so the new playlist can be found again
+        let name = playlist::clean_name(&n.text);
         let dir = self.playlist_dir();
         let done = if name.is_empty() {
             Err("Type a name first.".to_string())
