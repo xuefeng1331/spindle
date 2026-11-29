@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct Settings {
     pub colourway: Colourway,
-    pub music_root: PathBuf,
+    #[serde(alias = "music_root", deserialize_with = "one_or_many")] // music_root: before there could be several
+    pub music_folders: Vec<PathBuf>,
     pub vinyl_audio: bool,
     pub crackle: bool,
     pub clicks: bool,
@@ -22,7 +23,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             colourway: Colourway::QuartzWhite,
-            music_root: dirs::home_dir().unwrap_or_default().join("Music"),
+            music_folders: vec![dirs::home_dir().unwrap_or_default().join("Music")],
             vinyl_audio: true,
             crackle: false,
             clicks: true,
@@ -124,6 +125,20 @@ pub fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
     })
 }
 
+/// A list of paths, or the single path an older file kept in its place.
+pub(crate) fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PathBuf>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Paths {
+        One(PathBuf),
+        Many(Vec<PathBuf>),
+    }
+    Ok(match Paths::deserialize(d)? {
+        Paths::One(p) => vec![p],
+        Paths::Many(v) => v,
+    })
+}
+
 /// Writes a TOML file atomically.
 pub fn save<T: Serialize>(path: &Path, v: &T) -> io::Result<()> {
     write_atomic(path, toml::to_string(v).map_err(io::Error::other)?.as_bytes())
@@ -168,7 +183,7 @@ mod tests {
     fn settings_defaults_match_the_spec() {
         let s = Settings::default();
         assert!(s.vinyl_audio && !s.crackle && s.clicks && s.leveling && s.visualizer && s.online_lyrics);
-        assert!(s.music_root.ends_with("Music"));
+        assert!(s.music_folders.len() == 1 && s.music_folders[0].ends_with("Music"));
         assert_eq!(ResumeState::default().volume, 0.8);
     }
 
@@ -179,6 +194,19 @@ mod tests {
         save(&path, &s).unwrap();
         assert_eq!(load::<Settings>(&path), s);
         assert!(std::fs::read_to_string(&path).unwrap().contains("colourway = \"crimson-red\""));
+    }
+
+    #[test]
+    fn a_config_with_one_music_folder_still_loads() {
+        let path = tmp("one-folder").config.join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "colourway = \"crimson-red\"\nmusic_root = \"/home/me/Tunes\"\n").unwrap();
+        let s = load::<Settings>(&path);
+        assert_eq!(s.music_folders, [PathBuf::from("/home/me/Tunes")]);
+        assert_eq!(s.colourway, Colourway::CrimsonRed, "the rest of the file still counts");
+        let two = Settings { music_folders: vec!["/a".into(), "/b".into()], ..s };
+        save(&path, &two).unwrap();
+        assert_eq!(load::<Settings>(&path), two);
     }
 
     #[test]

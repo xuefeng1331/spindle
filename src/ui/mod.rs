@@ -78,6 +78,8 @@ pub struct App {
     picker_from: PocketScreen,
     /// Shift+Delete asked to delete this playlist: Enter confirms, anything else keeps it.
     confirm_delete: Option<usize>,
+    /// Selecting a music folder asked to remove it: selecting again does, Back keeps it.
+    removing: Option<usize>,
     /// None when no audio output could be opened: the player still opens, silent.
     engine: Option<Engine>,
     /// The engine's state, read at every message.
@@ -234,8 +236,8 @@ fn boot() -> (App, Task<Message>) {
     let resume: ResumeState = load(&paths.state.join("state.toml"));
     // the cached library shows at once; a rescan follows in the background
     let library = cache::load(&paths)
-        .filter(|l| l.root == settings.music_root)
-        .unwrap_or_else(|| Library::new(settings.music_root.clone(), Vec::new(), Vec::new()));
+        .filter(|l| l.roots == settings.music_folders)
+        .unwrap_or_else(|| Library::new(settings.music_folders.clone(), Vec::new(), Vec::new()));
     let engine = Engine::start().inspect_err(|e| eprintln!("spindle: no audio output: {e}")).ok();
     let (mpris_tx, mpris_rx) = crossbeam_channel::unbounded();
     let mut app = new_app(paths, settings, resume, library, engine, Some(crate::mpris::spawn(mpris_tx)), mpris_rx);
@@ -290,6 +292,7 @@ fn new_app(
         naming: None,
         picker_from: PocketScreen::NowPlaying,
         confirm_delete: None,
+        removing: None,
         engine,
         snap: None,
         queue: None,
@@ -651,15 +654,10 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
                 app.fitted = f;
             }
         }
-        Message::FolderPicked(Some(p), _) => return app.set_root(p),
-        Message::FolderPicked(None, quick) => {
-            if quick {
-                // no chooser appeared (no portal): ask for the path instead
-                app.root_input = Some(home_relative(&app.settings.music_root));
-                app.root_error = None;
-                return iced::widget::operation::focus(settings::ROOT_INPUT);
-            }
-        }
+        Message::FolderPicked(Some(p), _) => return app.add_folder(p),
+        // no chooser appeared (no portal): ask for the path instead
+        Message::FolderPicked(None, true) => return app.type_folder(),
+        Message::FolderPicked(None, false) => {}
         Message::RootTyped(t) => {
             app.root_input = Some(t);
             app.root_error = None;
@@ -764,7 +762,7 @@ fn view(app: &App) -> Element<'_, Message> {
     let (title, artist) = match (app.now, label) {
         (_, Some(l)) => (l.title.clone(), l.artist.clone()),
         (Some(i), None) => (app.library.tracks[i].title.clone(), app.library.tracks[i].artist.clone().unwrap_or_default()),
-        (None, _) if app.library.tracks.is_empty() => (format!("No songs in {}.", home_relative(&app.library.root)), "Change the folder in Settings.".into()),
+        (None, _) if app.library.tracks.is_empty() => settings::no_songs(&app.library.roots),
         (None, _) => ("Nothing playing".into(), "Press play to start".into()),
     };
     let np = nowplaying::NowPlaying {

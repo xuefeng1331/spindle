@@ -3,7 +3,7 @@ use super::{Folder, Library, Track};
 use crate::config::{Paths, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Bump when `Track` or `Folder` change shape, so an old cache is rescanned instead of misread.
 const VERSION: u32 = 1;
@@ -11,7 +11,8 @@ const VERSION: u32 = 1;
 #[derive(Deserialize)]
 struct Stored {
     version: u32,
-    root: PathBuf,
+    #[serde(alias = "root", deserialize_with = "crate::config::one_or_many")]
+    roots: Vec<PathBuf>,
     tracks: Vec<Track>,
     folders: Vec<Folder>,
 }
@@ -19,7 +20,7 @@ struct Stored {
 #[derive(Serialize)]
 struct StoredRef<'a> {
     version: u32,
-    root: &'a Path,
+    roots: &'a [PathBuf],
     tracks: &'a [Track],
     folders: &'a [Folder],
 }
@@ -34,10 +35,10 @@ pub fn load(paths: &Paths) -> Option<Library> {
     let consistent = s.version == VERSION
         && s.tracks.iter().all(|t| t.folder < s.folders.len())
         && s.folders.iter().flat_map(|f| &f.tracks).all(|&i| i < s.tracks.len());
-    consistent.then(|| Library::new(s.root, s.tracks, s.folders))
+    consistent.then(|| Library::new(s.roots, s.tracks, s.folders))
 }
 
 pub fn save(paths: &Paths, lib: &Library) -> io::Result<()> {
-    let stored = StoredRef { version: VERSION, root: &lib.root, tracks: &lib.tracks, folders: &lib.folders };
+    let stored = StoredRef { version: VERSION, roots: &lib.roots, tracks: &lib.tracks, folders: &lib.folders };
     write_atomic(&file(paths), &serde_json::to_vec(&stored).map_err(io::Error::other)?)
 }

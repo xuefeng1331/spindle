@@ -32,14 +32,14 @@ The library today is `~/Music/Nhạc YvY`: 142 MP3s in five folders (`china` 26,
 - Opus (symphonia has no pure-Rust decoder). It can come later through libopus.
 - Equalizer, crossfade, scrobbling.
 - Other operating systems. X11 may work through winit but isn't tested.
-- Watching the music folder live. The library rescans at start and has a manual Rescan.
+- Watching the music folders live. The library rescans at start and has a manual Rescan.
 
 ## Anti-goals (a failure even if it works)
 
 - Looks like a stock toolkit app, or like a copy of Apple's iPod. No Apple names or marks. The identity comes from the strobe-dot wheel and the record.
 - Any audible glitch in normal playback, or stutter while scrolling, scrubbing or animating.
 - Any wait the user can feel: on start, while searching, or when switching songs.
-- Writing anything into the music folder. Files there are read only, ever.
+- Writing anything into a music folder. Files there are read only, ever.
 - Feature creep beyond this document.
 
 ## Speed budgets (measured, not claimed)
@@ -184,7 +184,7 @@ Every action works without a mouse.
 - A file that fails to open is skipped and shown as unplayable.
 
 **Library.**
-- Root is `~/Music`, changeable in Settings. Every folder that directly contains audio is listed flat by its own name, as in the mockup.
+- The music folders start as `~/Music`. Settings › Music folders lists them with their song counts; "+ Add folder" opens the desktop's folder chooser, "+ Type a path" takes a typed one, and selecting a folder asks before removing it (its files stay). Every folder that directly contains audio, from all of them, is listed flat in one list by its own name, as in the mockup; two of the same name each add their parent's: "kpop · Downloads". A song under two music folders shows once. (Changed 2026-11-29: there was one music root.)
 - Formats: everything symphonia decodes (MP3, FLAC, OGG Vorbis, M4A AAC/ALAC, WAV).
 - Index cache at `~/.cache/spindle/library.json`, keyed by path, mtime and size. It is shown immediately at start, then refreshed in the background.
 
@@ -224,7 +224,7 @@ Every action works without a mouse.
 
 **Gapless.** symphonia's gapless mode trims encoder delay and padding. The next track is opened and decoded before the current one ends.
 
-**Settings** (reached with ≡ from the pocket view): colourway, music root, vinyl audio, crackle, click sounds, leveling, visualizer, online lyrics, Rescan.
+**Settings** (reached with ≡ from the pocket view): colourway, music folders, vinyl audio, crackle, click sounds, leveling, visualizer, online lyrics, Rescan.
 
 ## Structure
 
@@ -288,7 +288,7 @@ UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume
 - One record turn = 1.8 s of audio; long jumps use the progress bar or holding ⏮ / ⏭.
 - Defaults: vinyl audio, click sounds, leveling and visualizer on; crackle off.
 - Repeat and Shuffle included. Resume on restart.
-- Library root `~/Music`, folders listed flat. No live folder watching.
+- Music folders (`~/Music` to start), folders listed flat. No live folder watching.
 - Playlists as `.m3u8` in the app's data folder, not in `~/Music`.
 - Lyrics: local `.lrc` first, then LRCLIB online (can be switched off); cached in `~/.cache`.
 - Leveling target −18 LUFS with a −1 dBTP cap.

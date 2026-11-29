@@ -1,5 +1,5 @@
 //! The pocket Settings list: its rows and how Select changes each.
-use super::{App, Message, geometry as g, label, record};
+use super::{App, Message, PocketScreen, geometry as g, label, record};
 use crate::audio::engine::Command;
 use crate::config::{Repeat, save};
 use crate::palette::{Colourway, SCREEN_TEXT};
@@ -44,7 +44,7 @@ impl Row {
     pub fn label(self) -> &'static str {
         match self {
             Row::Colour => "Colour",
-            Row::MusicFolder => "Music folder",
+            Row::MusicFolder => "Music folders",
             Row::Repeat => "Repeat",
             Row::Shuffle => "Shuffle",
             Row::VinylAudio => "Vinyl audio",
@@ -89,6 +89,15 @@ pub fn tail(path: &str, max: usize) -> String {
     if n <= max { path.to_string() } else { format!("…{}", path.chars().skip(n + 1 - max).collect::<String>()) }
 }
 
+/// What an empty library says, in two lines: where it looked, and what to do.
+pub fn no_songs(roots: &[PathBuf]) -> (String, String) {
+    match roots {
+        [] => ("No music folders.".into(), "Add one in Settings.".into()),
+        [one] => (format!("No songs in {}.", super::home_relative(one)), "Add a folder in Settings.".into()),
+        _ => ("No songs in your music folders.".into(), "Add a folder in Settings.".into()),
+    }
+}
+
 impl App {
     pub(super) fn save_settings(&self) {
         if let Err(e) = save(&self.paths.config.join("config.toml"), &self.settings) {
@@ -100,7 +109,11 @@ impl App {
         let s = &self.settings;
         match row {
             Row::Colour => s.colourway.name().into(),
-            Row::MusicFolder => tail(&super::home_relative(&s.music_root), 14),
+            Row::MusicFolder => match &s.music_folders[..] {
+                [] => "None".into(),
+                [one] => tail(&super::home_relative(one), 14),
+                many => format!("{} folders", many.len()),
+            },
             Row::Repeat => repeat_name(self.resume.repeat).into(),
             Row::Shuffle => on_off(self.resume.shuffle).into(),
             Row::VinylAudio => on_off(s.vinyl_audio).into(),
@@ -124,7 +137,10 @@ impl App {
                 self.save_settings();
                 return self.now.map_or_else(Task::none, |i| self.label_for(i));
             }
-            Row::MusicFolder => return pick_folder(),
+            Row::MusicFolder => {
+                self.go(PocketScreen::MusicFolders);
+                return Task::none();
+            }
             Row::Repeat => {
                 self.set_order(self.resume.shuffle, next_repeat(self.resume.repeat));
                 return Task::none();
@@ -163,11 +179,36 @@ impl App {
         self.rescan()
     }
 
-    pub(super) fn set_root(&mut self, root: PathBuf) -> Task<Message> {
-        self.settings.music_root = root;
+    /// Adds a music folder, once, and rescans.
+    pub(super) fn add_folder(&mut self, folder: PathBuf) -> Task<Message> {
+        if self.settings.music_folders.contains(&folder) {
+            return Task::none();
+        }
+        self.settings.music_folders.push(folder);
+        self.folders_changed()
+    }
+
+    /// Takes a music folder out of the library; its files stay where they are.
+    pub(super) fn remove_folder(&mut self, i: usize) -> Task<Message> {
+        if i >= self.settings.music_folders.len() {
+            return Task::none();
+        }
+        self.settings.music_folders.remove(i);
+        self.move_cursor(0);
+        self.folders_changed()
+    }
+
+    fn folders_changed(&mut self) -> Task<Message> {
         self.save_settings();
-        self.scanning = false; // a scan of the old folder may still be running; its result is replaced by this one
+        self.scanning = false; // a scan of the old folders may still be running; its result is replaced by this one
         self.start_rescan()
+    }
+
+    /// Opens the field for typing a music folder's path.
+    pub(super) fn type_folder(&mut self) -> Task<Message> {
+        self.root_input = Some("~/".into());
+        self.root_error = None;
+        iced::widget::operation::focus(ROOT_INPUT)
     }
 
     /// Enter in the typed music folder: take it if it is a folder, else say why not.
@@ -185,17 +226,17 @@ impl App {
         }
         self.root_input = None;
         self.root_error = None;
-        self.set_root(path)
+        self.add_folder(path)
     }
 
     /// The music folder typed by hand: the field, and a hint or what went wrong.
     pub(super) fn root_view(&self) -> Element<'_, Message> {
         let panel = g::screen();
         let typed = self.root_input.as_deref().unwrap_or_default();
-        let note = self.root_error.clone().unwrap_or_else(|| "Enter saves. Esc cancels.".into());
+        let note = self.root_error.clone().unwrap_or_else(|| "Enter adds it. Esc cancels.".into());
         let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
         let content = column![
-            text("Music folder").size(12).font(semibold),
+            text("Add a music folder").size(12).font(semibold),
             container(super::ime::field(
                 text_input("~/Music", typed)
                     .id(ROOT_INPUT)
@@ -216,12 +257,17 @@ impl App {
     }
 }
 
+/// Selecting a music folder asks this first.
+pub fn remove_question(folder: &std::path::Path) -> String {
+    format!("Remove {} from the library?\nIts files stay where they are. Select removes it; Back keeps it.", tail(&super::home_relative(folder), 24))
+}
+
 /// Opens the desktop's folder chooser (xdg-desktop-portal).
-fn pick_folder() -> Task<Message> {
+pub(super) fn pick_folder() -> Task<Message> {
     Task::perform(
         async {
             let asked = Instant::now();
-            let picked = rfd::AsyncFileDialog::new().set_title("Music folder").pick_folder().await.map(|h| h.path().to_path_buf());
+            let picked = rfd::AsyncFileDialog::new().set_title("Add a music folder").pick_folder().await.map(|h| h.path().to_path_buf());
             // shortcut: rfd says None both for "cancelled" and "no chooser could open"; a None within half a second means
             // nobody saw a chooser. Upgrade if rfd ever reports portal errors.
             (picked, asked.elapsed() < Duration::from_millis(500))
@@ -235,6 +281,14 @@ mod tests {
     use super::*;
     use crate::config::Repeat;
     use crate::palette::Colourway;
+
+    #[test]
+    fn an_empty_library_says_where_it_looked() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(no_songs(&[home.join("Music")]), ("No songs in ~/Music.".into(), "Add a folder in Settings.".into()));
+        assert_eq!(no_songs(&[home.join("a"), home.join("b")]).0, "No songs in your music folders.");
+        assert_eq!(no_songs(&[]), ("No music folders.".into(), "Add one in Settings.".into()));
+    }
 
     #[test]
     fn repeat_cycles_off_all_one() {
@@ -267,7 +321,7 @@ mod tests {
         let labels: Vec<_> = ROWS.iter().map(|r| r.label()).collect();
         assert_eq!(
             labels,
-            ["Colour", "Music folder", "Repeat", "Shuffle", "Vinyl audio", "Crackle", "Click sounds", "Leveling", "Visualizer", "Online lyrics", "Rescan"]
+            ["Colour", "Music folders", "Repeat", "Shuffle", "Vinyl audio", "Crackle", "Click sounds", "Leveling", "Visualizer", "Online lyrics", "Rescan"]
         );
     }
 }

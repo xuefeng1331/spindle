@@ -344,11 +344,11 @@ impl App {
 
     /// Refreshes the library from disk in the background, then measures loudness for new songs.
     pub(super) fn rescan(&self) -> Task<Message> {
-        let prev = Library::new(self.library.root.clone(), self.library.tracks.clone(), self.library.folders.clone());
-        let (root, paths) = (self.settings.music_root.clone(), self.paths.clone());
+        let prev = Library::new(self.library.roots.clone(), self.library.tracks.clone(), self.library.folders.clone());
+        let (roots, paths) = (self.settings.music_folders.clone(), self.paths.clone());
         Task::perform(
             async move {
-                let lib = scan(&root, Some(&prev), Some(&paths.cache.join("covers")));
+                let lib = scan(&roots, Some(&prev), Some(&paths.cache.join("covers")));
                 if let Err(e) = cache::save(&paths, &lib) {
                     eprintln!("spindle: can't save the library cache: {e}");
                 }
@@ -394,7 +394,7 @@ impl App {
         if self.library.tracks.iter().all(|t| t.loudness.is_some()) {
             return resumed;
         }
-        let mut lib = Library::new(self.library.root.clone(), self.library.tracks.clone(), self.library.folders.clone());
+        let mut lib = Library::new(self.library.roots.clone(), self.library.tracks.clone(), self.library.folders.clone());
         let paths = self.paths.clone();
         let analyse = Task::perform(
             async move {
@@ -412,15 +412,17 @@ impl App {
     /// Song titles and folder names cut to fit a pocket list row, made off the UI thread (the first pays for the font scan).
     pub(super) fn fit_titles(&self) -> Task<Message> {
         // bold, the widest a row's name is drawn, in the row less its padding and the length or count beside it:
-        // a pocket list row, and a library row (less its sidebar and the playing marker)
+        // a pocket list row, then a library row (less its sidebar and the playing marker) for a song or the
+        // sidebar for a folder
         const POCKET_W: f32 = 128.0;
         const LIBRARY_W: f32 = 240.0;
-        let names: Vec<(PathBuf, String)> = self
+        const SIDEBAR_W: f32 = 70.0;
+        let names: Vec<(PathBuf, String, f32)> = self
             .library
             .tracks
             .iter()
-            .map(|t| (t.path.clone(), t.title.clone()))
-            .chain(self.library.folders.iter().map(|f| (f.path.clone(), f.name.clone())))
+            .map(|t| (t.path.clone(), t.title.clone(), LIBRARY_W))
+            .chain(self.library.folders.iter().map(|f| (f.path.clone(), f.name.clone(), SIDEBAR_W)))
             .collect();
         if names.is_empty() {
             return Task::none();
@@ -428,7 +430,7 @@ impl App {
         Task::perform(
             async move {
                 let fit = |n: &str, w| label::fit_line(n, 12.0, 700, w);
-                Parcel::new(names.into_iter().map(|(p, n)| (p, (fit(&n, POCKET_W), fit(&n, LIBRARY_W)))).collect())
+                Parcel::new(names.into_iter().map(|(p, n, w)| (p, (fit(&n, POCKET_W), fit(&n, w)))).collect())
             },
             Message::Fitted,
         )
@@ -484,8 +486,8 @@ mod tests {
             std::fs::copy(fixture("sine440_2s.mp3"), music.join(song)).unwrap();
         }
         let paths = Paths { config: dir.join("config"), state: dir.join("state"), cache: dir.join("cache"), data: dir.join("data") };
-        let settings = Settings { music_root: dir.join("music"), online_lyrics: false, ..Settings::default() };
-        let library = crate::library::scan(&settings.music_root, None, None);
+        let settings = Settings { music_folders: vec![dir.join("music")], online_lyrics: false, ..Settings::default() };
+        let library = crate::library::scan(&settings.music_folders, None, None);
         let (_, mpris_rx) = crossbeam_channel::unbounded();
         let app = new_app(paths, settings, resume(&music), library, Some(engine().0), None, mpris_rx);
         (app, music)
@@ -524,6 +526,41 @@ mod tests {
         assert_eq!(app.lib_cursor, was, "and the same when the search is typed away");
         app.show_folder(0);
         assert_eq!(app.lib_cursor.sel, 0, "another folder starts at its top");
+    }
+
+    #[test]
+    fn music_folders_are_added_once_and_removed_after_asking() {
+        use super::super::{Message, PocketScreen, keys::Action, settings::Row, update};
+        let (mut app, music) = app_with("folders", |_| ResumeState::default());
+        let first = app.settings.music_folders[0].clone();
+        let other = first.parent().unwrap().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let _ = update(&mut app, Message::FolderPicked(Some(other.clone()), false));
+        let _ = update(&mut app, Message::FolderPicked(Some(other.clone()), false));
+        assert_eq!(app.settings.music_folders, [first.clone(), other.clone()], "picked twice, added once");
+        assert_eq!(app.setting_value(Row::MusicFolder), "2 folders");
+        assert!(std::fs::read_to_string(app.paths.config.join("config.toml")).unwrap().contains("other"), "saved");
+
+        app.screen = PocketScreen::Settings;
+        app.set_sel(1);
+        let _ = app.act(Action::Select); // Settings › Music folders
+        assert_eq!(app.screen, PocketScreen::MusicFolders);
+        app.set_sel(1);
+        let _ = app.act(Action::Select);
+        assert_eq!(app.settings.music_folders.len(), 2, "selecting a folder only asks");
+        let _ = app.act(Action::Back);
+        assert_eq!((app.settings.music_folders.len(), app.screen), (2, PocketScreen::MusicFolders), "Back keeps it, and stays");
+        let _ = app.act(Action::Select);
+        let _ = app.act(Action::Select);
+        assert_eq!(app.settings.music_folders, [first.clone()], "selecting again removes it");
+
+        app.set_sel(2); // after "+ Add folder": type a path
+        let _ = app.act(Action::Select);
+        assert!(app.root_input.is_some());
+        let _ = update(&mut app, Message::RootTyped(other.display().to_string()));
+        let _ = update(&mut app, Message::RootSubmitted);
+        assert_eq!((app.settings.music_folders.len(), app.root_input.as_ref()), (2, None), "a typed folder is added too");
+        let _ = music;
     }
 
     #[test]

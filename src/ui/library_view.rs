@@ -188,7 +188,8 @@ impl App {
         };
         let naming = self.naming.as_ref();
         let field = || container(self.name_field()).padding(Padding { right: 6.0, bottom: 2.0, ..Padding::ZERO }).into();
-        let folders = self.library.folders.iter().enumerate().map(|(i, f)| chip(f.name.clone(), f.tracks.len(), folder == Some(i), Message::LibFolder(i)));
+        let fitted = |f: &crate::library::Folder| self.fitted.get(&f.path).map_or_else(|| f.name.clone(), |n| n.1.clone());
+        let folders = self.library.folders.iter().enumerate().map(|(i, f)| chip(fitted(f), f.tracks.len(), folder == Some(i), Message::LibFolder(i)));
         let lists = self.playlists.iter().enumerate().map(|(i, p)| match naming {
             Some(n) if n.renaming == Some(i) => field(),
             _ => chip(p.name.clone(), p.paths.len(), playlist == Some(i), Message::LibPlaylist(i)),
@@ -250,7 +251,8 @@ impl App {
             let msg = if self.lib_playlist_shown().is_some() {
                 "No songs yet.\nPress a on a song, or right-click it, to add it here.".to_string()
             } else if self.query.is_empty() {
-                format!("No songs in {}.\nChange the folder in Settings.", super::home_relative(&self.library.root))
+                let (a, b) = super::settings::no_songs(&self.library.roots);
+                format!("{a}\n{b}")
             } else {
                 format!("No songs match “{}”.", self.query.trim())
             };

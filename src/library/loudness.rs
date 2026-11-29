@@ -215,7 +215,7 @@ mod tests {
         std::fs::copy(fixture("sine440_2s.mp3"), root.join("a/sine.mp3")).unwrap();
         std::fs::copy(fixture("tone.flac"), root.join("a/tone.flac")).unwrap();
         std::fs::write(root.join("a/broken.mp3"), b"").unwrap();
-        let mut lib = super::super::scan(&root, None, None);
+        let mut lib = super::super::scan(&[&root], None, None);
         let calls = std::sync::Mutex::new(Vec::new());
         let nice = std::sync::Mutex::new(Vec::new());
         analyse_missing(&mut lib, |done, total| {

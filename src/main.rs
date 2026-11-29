@@ -15,8 +15,8 @@ fn main() {
         let _ = spindle::perf::PERF_SECS.set(secs);
     }
     if args.first().map(String::as_str) == Some("--print-titles") {
-        let root = args.get(1).map(PathBuf::from).unwrap_or_else(|| load::<Settings>(&Paths::new().config.join("config.toml")).music_root);
-        print_titles(scan(&root, None, None));
+        let roots = args.get(1).map(|r| vec![PathBuf::from(r)]).unwrap_or_else(|| load::<Settings>(&Paths::new().config.join("config.toml")).music_folders);
+        print_titles(scan(&roots, None, None));
         return;
     }
     if args.first().map(String::as_str) == Some("--play") {

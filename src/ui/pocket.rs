@@ -21,6 +21,8 @@ pub enum PocketScreen {
     Playlists,
     Playlist(usize),
     Settings,
+    /// Settings › Music folders: the folders, then "+ Add folder" and "+ Type a path".
+    MusicFolders,
     /// "Add to playlist" for this song: the playlists, then "+ New playlist".
     AddTo(usize),
 }
@@ -47,7 +49,7 @@ impl PocketScreen {
         match self {
             PocketScreen::Menu => 0,
             PocketScreen::NowPlaying | PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => 1,
-            PocketScreen::Folder(_) | PocketScreen::Playlist(_) | PocketScreen::AddTo(_) => 2,
+            PocketScreen::Folder(_) | PocketScreen::Playlist(_) | PocketScreen::AddTo(_) | PocketScreen::MusicFolders => 2,
         }
     }
 
@@ -58,6 +60,7 @@ impl PocketScreen {
             PocketScreen::Menu => PocketScreen::NowPlaying,
             PocketScreen::Folder(_) => PocketScreen::Folders,
             PocketScreen::Playlist(_) => PocketScreen::Playlists,
+            PocketScreen::MusicFolders => PocketScreen::Settings,
             PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => PocketScreen::Menu,
             // App::back returns to where the list was opened from
             PocketScreen::AddTo(_) => PocketScreen::NowPlaying,
@@ -154,6 +157,8 @@ impl App {
             PocketScreen::Playlists | PocketScreen::AddTo(_) => self.playlists.len() + 1,
             PocketScreen::Playlist(p) => self.playlist_songs.get(p).map_or(0, Vec::len),
             PocketScreen::Settings => settings::ROWS.len(),
+            // the folders, then "+ Add folder" and "+ Type a path"
+            PocketScreen::MusicFolders => self.settings.music_folders.len() + 2,
         }
     }
 
@@ -166,7 +171,7 @@ impl App {
         self.cursors.insert(self.screen, c);
     }
 
-    fn go(&mut self, to: PocketScreen) {
+    pub(super) fn go(&mut self, to: PocketScreen) {
         self.push(to);
         self.move_cursor(0); // the list may have changed since it was last open
     }
@@ -178,12 +183,15 @@ impl App {
         if dir != 0.0 {
             self.pushed = Some((std::time::Instant::now(), dir));
         }
+        self.removing = None;
         self.screen = to;
     }
 
     pub(super) fn back(&mut self) {
         if self.root_input.take().is_some() {
             self.root_error = None;
+        } else if self.removing.take().is_some() {
+            // kept
         } else if matches!(self.screen, PocketScreen::AddTo(_)) {
             self.close_picker();
         } else {
@@ -225,6 +233,19 @@ impl App {
                 self.play(song, Some(&QueueSource::Folder(path)))
             }
             PocketScreen::Settings => self.apply_setting(settings::ROWS[sel]),
+            PocketScreen::MusicFolders => {
+                let n = self.settings.music_folders.len();
+                if let Some(i) = self.removing.take() {
+                    self.remove_folder(i)
+                } else if sel < n {
+                    self.removing = Some(sel);
+                    Task::none()
+                } else if sel == n {
+                    settings::pick_folder()
+                } else {
+                    self.type_folder()
+                }
+            }
             PocketScreen::Playlists if sel < self.playlists.len() => self.open(PocketScreen::Playlist(sel)),
             PocketScreen::Playlists => self.start_naming(None, None),
             PocketScreen::Playlist(p) => {
@@ -254,7 +275,10 @@ impl App {
         let (cursor, expanded) = (self.cursor(), self.expanded);
         let accent = self.settings.colourway.palette().accent;
         let lib = &self.library;
-        let no_songs = format!("No songs in {}.\nChange the folder in Settings.", super::home_relative(&lib.root));
+        let no_songs = || {
+            let (a, b) = settings::no_songs(&lib.roots);
+            format!("{a}\n{b}")
+        };
         if self.naming.is_some() && !expanded {
             return self.naming_view();
         }
@@ -273,7 +297,7 @@ impl App {
                     let f = &lib.folders[i];
                     Row { text: self.fit(&f.path, &f.name), value: f.tracks.len().to_string(), strong: self.now.is_some_and(|n| f.tracks.contains(&n)) }
                 };
-                list(lib.folders.len(), row, cursor, accent, no_songs)
+                list(lib.folders.len(), row, cursor, accent, no_songs())
             }
             PocketScreen::Folder(fi) => {
                 let tracks = lib.folders.get(fi).map_or(&[][..], |f| &f.tracks[..]);
@@ -282,9 +306,8 @@ impl App {
                     let value = if self.unplayable.contains(&n) { "Can't play".into() } else { nowplaying::clock(t.duration_secs) };
                     Row { text: self.fit(&t.path, &t.title), value, strong: self.now == Some(n) }
                 };
-                list(tracks.len(), row, cursor, accent, no_songs)
+                list(tracks.len(), row, cursor, accent, no_songs())
             }
-            PocketScreen::Settings if self.root_input.is_some() => self.root_view(),
             PocketScreen::Settings => {
                 let row = |i: usize| Row { text: settings::ROWS[i].label().into(), value: self.setting_value(settings::ROWS[i]), strong: false };
                 list(settings::ROWS.len(), row, cursor, accent, String::new())
@@ -311,6 +334,23 @@ impl App {
                     Row { text: self.entry_title(p, i, n, false), value, strong: n.is_some() && self.now == n }
                 };
                 list(songs.len(), row, cursor, accent, "No songs yet.\nPress a on a song to add it here.".into())
+            }
+            PocketScreen::MusicFolders if self.root_input.is_some() => self.root_view(),
+            PocketScreen::MusicFolders => {
+                let folders = &self.settings.music_folders;
+                if let Some(f) = self.removing.and_then(|i| folders.get(i)) {
+                    return list(0, |_| new_row(), cursor, accent, settings::remove_question(f));
+                }
+                let row = |i: usize| match folders.get(i) {
+                    Some(f) => Row {
+                        text: settings::tail(&super::home_relative(f), 24),
+                        value: lib.tracks.iter().filter(|t| t.path.starts_with(f)).count().to_string(),
+                        strong: false,
+                    },
+                    None if i == folders.len() => Row { text: "+ Add folder".into(), value: String::new(), strong: false },
+                    None => Row { text: "+ Type a path".into(), value: String::new(), strong: false },
+                };
+                list(folders.len() + 2, row, cursor, accent, String::new())
             }
             PocketScreen::NowPlaying => Space::new().into(),
         }
@@ -386,5 +426,6 @@ mod tests {
         assert_eq!(Folder(2).back(), Folders);
         assert_eq!(Playlist(0).back(), Playlists);
         assert_eq!(Settings.back(), Menu);
+        assert_eq!(MusicFolders.back(), Settings);
     }
 }

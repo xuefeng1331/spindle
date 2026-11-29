@@ -50,7 +50,8 @@ pub struct Folder {
 }
 
 pub struct Library {
-    pub root: PathBuf,
+    /// The music folders it was scanned from.
+    pub roots: Vec<PathBuf>,
     pub tracks: Vec<Track>,
     pub folders: Vec<Folder>,
     pub search: SearchIndex,
@@ -58,21 +59,25 @@ pub struct Library {
 
 impl Library {
     /// Builds the search index; callers guarantee every `track.folder` is a valid folder index.
-    pub fn new(root: PathBuf, tracks: Vec<Track>, folders: Vec<Folder>) -> Library {
+    pub fn new(roots: Vec<PathBuf>, tracks: Vec<Track>, folders: Vec<Folder>) -> Library {
         let search = SearchIndex::new(tracks.iter().map(|t| (t.title.as_str(), t.artist.as_deref(), folders[t.folder].name.as_str())));
-        Library { root, tracks, folders, search }
+        Library { roots, tracks, folders, search }
     }
 }
 
-/// Finds every audio file under `root`. Entries of `previous` whose path, mtime and size still match are reused
+/// Finds every audio file under the music folders `roots`, as one list of folders by name. Entries of `previous` whose path, mtime and size still match are reused
 /// (keeping their loudness and cover); the rest have their tags read in parallel. With `covers`, cover art is cut
-/// into that directory for new or changed tracks. A missing root gives an empty library.
-pub fn scan(root: &Path, previous: Option<&Library>, covers: Option<&Path>) -> Library {
+/// into that directory for new or changed tracks. A missing root adds nothing.
+pub fn scan<P: AsRef<Path>>(roots: &[P], previous: Option<&Library>, covers: Option<&Path>) -> Library {
     let mut files = Vec::new();
-    walk(root, &mut files);
+    for r in roots {
+        walk(r.as_ref(), &mut files);
+    }
+    files.sort();
+    files.dedup(); // a music folder inside another is walked twice
     let mut by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for f in files {
-        by_dir.entry(f.parent().unwrap_or(root).to_path_buf()).or_default().push(f);
+        by_dir.entry(f.parent().unwrap_or(Path::new("")).to_path_buf()).or_default().push(f);
     }
     let mut dirs: Vec<(String, PathBuf, Vec<PathBuf>)> = by_dir
         .into_iter()
@@ -81,6 +86,17 @@ pub fn scan(root: &Path, previous: Option<&Library>, covers: Option<&Path>) -> L
             (file_name(&dir), dir, files)
         })
         .collect();
+    // two folders of one name say which folder each is in: "kpop · Downloads"
+    // shortcut: two whose parents share a name too stay alike; show more of the path if that ever happens
+    let mut named: HashMap<String, usize> = HashMap::new();
+    for d in &dirs {
+        *named.entry(d.0.clone()).or_default() += 1;
+    }
+    for d in &mut dirs {
+        if named[&d.0] > 1 {
+            d.0 = format!("{} · {}", d.0, d.1.parent().map(file_name).unwrap_or_default());
+        }
+    }
     dirs.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
 
     let prev: HashMap<&Path, &Track> = previous.map(|l| l.tracks.iter().map(|t| (t.path.as_path(), t)).collect()).unwrap_or_default();
@@ -96,7 +112,7 @@ pub fn scan(root: &Path, previous: Option<&Library>, covers: Option<&Path>) -> L
             Folder { name, path, tracks }
         })
         .collect();
-    Library::new(root.to_path_buf(), tracks, folders)
+    Library::new(roots.iter().map(|r| r.as_ref().to_path_buf()).collect(), tracks, folders)
 }
 
 /// Collects audio files. Skips dot-directories and never follows a symlink to a directory (so loops end).
@@ -248,7 +264,7 @@ mod tests {
         put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
         put(&root, "a/cover.mp3", "cover.mp3");
         put(&root, "b/tagless.wav", "tagless.wav");
-        let lib = scan(&root, None, None);
+        let lib = scan(&[&root], None, None);
         let names: Vec<&str> = lib.folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         let sine = by_name(&lib, "sine440_2s.mp3").unwrap();
@@ -279,7 +295,7 @@ mod tests {
         for (ext, fixture_name, _) in FORMATS {
             put(&root, &format!("f/tone.{ext}"), fixture_name);
         }
-        let lib = scan(&root, None, None);
+        let lib = scan(&[&root], None, None);
         for (ext, _, title) in FORMATS {
             let t = by_name(&lib, &format!("tone.{ext}")).unwrap_or_else(|| panic!("{ext}: not found"));
             assert_eq!(t.title, title, "{ext}");
@@ -293,15 +309,38 @@ mod tests {
         put(&root, "music/a/cover.mp3", "cover.mp3");
         put(&root, "music/a/tagless.wav", "tagless.wav");
         let (music, covers) = (root.join("music"), root.join("covers"));
-        let first = scan(&music, None, Some(&covers));
+        let first = scan(&[&music], None, Some(&covers));
         let key = by_name(&first, "cover.mp3").unwrap().cover_key.clone().expect("cover.mp3 has a cover");
         assert!(covers.join(format!("{key}.png")).exists());
         assert_eq!(by_name(&first, "tagless.wav").unwrap().cover_key, None);
         // the cover cache was cleared: an unchanged track gets its cover back on the next scan
         fs::remove_dir_all(&covers).unwrap();
-        let second = scan(&music, Some(&first), Some(&covers));
+        let second = scan(&[&music], Some(&first), Some(&covers));
         assert_eq!(by_name(&second, "cover.mp3").unwrap().cover_key.as_deref(), Some(key.as_str()));
         assert!(covers.join(format!("{key}.png")).exists());
+    }
+
+    #[test]
+    fn scan_merges_music_folders_into_one_list() {
+        let base = tmp("roots");
+        put(&base, "one/kpop/a.wav", "tagless.wav");
+        put(&base, "two/kpop/b.wav", "tagless.wav");
+        put(&base, "two/chill/c.wav", "tagless.wav");
+        let roots = [base.join("one"), base.join("two"), base.join("two/chill")]; // the last is inside the second
+        let lib = scan(&roots, None, None);
+        let names: Vec<&str> = lib.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["chill", "kpop · one", "kpop · two"], "by name; a shared name says which folder it's in");
+        assert_eq!(file_names(&lib).len(), 3, "a song in two music folders shows once");
+        assert_eq!(lib.roots, roots);
+        assert_eq!(scan::<PathBuf>(&[], None, None).tracks.len(), 0, "no music folders");
+    }
+
+    #[test]
+    fn a_cache_from_one_music_folder_still_loads() {
+        let paths = Paths::under(&tmp("cache-one"));
+        fs::create_dir_all(&paths.cache).unwrap();
+        fs::write(paths.cache.join("library.json"), r#"{"version":1,"root":"/m","tracks":[],"folders":[]}"#).unwrap();
+        assert_eq!(cache::load(&paths).expect("loads").roots, [PathBuf::from("/m")]);
     }
 
     #[test]
@@ -310,7 +349,7 @@ mod tests {
         for f in ["Track 10.wav", "track 2.wav", "Track 1.wav"] {
             put(&root, &format!("x/{f}"), "tagless.wav");
         }
-        let lib = scan(&root, None, None);
+        let lib = scan(&[&root], None, None);
         assert_eq!(file_names(&lib), ["Track 1.wav", "track 2.wav", "Track 10.wav"]);
     }
 
@@ -319,14 +358,14 @@ mod tests {
         let root = tmp("reuse");
         put(&root, "a/sine440_2s.mp3", "sine440_2s.mp3");
         put(&root, "a/part_a.mp3", "part_a.mp3");
-        let mut first = scan(&root, None, None);
+        let mut first = scan(&[&root], None, None);
         let loud = Loudness { integrated_lufs: -14.0, true_peak_dbtp: -1.0 };
         for t in &mut first.tracks {
             t.loudness = Some(loud);
             t.cover_key = Some("k".into());
         }
         fs::copy(fixture("sine440_2s.mp3"), root.join("a/part_a.mp3")).unwrap(); // part_a changes size
-        let second = scan(&root, Some(&first), None);
+        let second = scan(&[&root], Some(&first), None);
         let sine = by_name(&second, "sine440_2s.mp3").unwrap();
         assert_eq!((sine.loudness, sine.cover_key.as_deref()), (Some(loud), Some("k")));
         let changed = by_name(&second, "part_a.mp3").unwrap();
@@ -340,10 +379,10 @@ mod tests {
         put(&root, "music/b/tagless.wav", "tagless.wav");
         let paths = Paths::under(&root.join("spindle"));
         assert!(cache::load(&paths).is_none());
-        let lib = scan(&root.join("music"), None, None);
+        let lib = scan(&[root.join("music")], None, None);
         cache::save(&paths, &lib).unwrap();
         let back = cache::load(&paths).unwrap();
-        assert_eq!(back.root, lib.root);
+        assert_eq!(back.roots, lib.roots);
         assert_eq!(back.tracks, lib.tracks);
         assert_eq!(back.folders, lib.folders);
         assert_eq!(back.search.search("sine"), lib.search.search("sine"));
@@ -356,7 +395,7 @@ mod tests {
         // lofty reads the tags but reports length 0 for fragmented MP4s (the user's "WIMY - pages")
         let root = tmp("fragmented");
         put(&root, "a/fragmented.m4a", "fragmented.m4a");
-        let lib = scan(&root, None, None);
+        let lib = scan(&[&root], None, None);
         let t = by_name(&lib, "fragmented.m4a").unwrap();
         assert!((t.duration_secs - 1.0).abs() < 0.05, "duration {}", t.duration_secs);
     }
@@ -373,16 +412,16 @@ mod tests {
         put(&root, "m/unreadable.mp3", "sine440_2s.mp3");
         fs::set_permissions(root.join("m/unreadable.mp3"), fs::Permissions::from_mode(0o000)).unwrap();
 
-        let lib = scan(&root, None, None);
+        let lib = scan(&[&root], None, None);
         let mut files = file_names(&lib);
         files.sort();
         assert_eq!(files, ["X.MP3", "broken.mp3", "unreadable.mp3"]);
         let broken = by_name(&lib, "broken.mp3").unwrap();
         assert_eq!((broken.title.as_str(), broken.duration_secs), ("broken", 0.0));
 
-        let missing = scan(&root.join("nope"), None, None);
+        let missing = scan(&[root.join("nope")], None, None);
         assert_eq!((missing.tracks.len(), missing.folders.len()), (0, 0));
-        let empty = scan(&tmp("hygiene-empty"), None, None);
+        let empty = scan(&[tmp("hygiene-empty")], None, None);
         assert_eq!((empty.tracks.len(), empty.folders.len()), (0, 0));
     }
 }
