@@ -196,7 +196,8 @@ impl App {
         self.play(seed % n, Some(&QueueSource::All))
     }
 
-    /// On launch: the song, place and queue from last time, loaded paused.
+    /// Test setup: loads the song, place and queue `resume` names, paused (launches start with nothing loaded).
+    #[cfg(test)]
     pub(super) fn resume_playback(&mut self) -> Task<Message> {
         let Some(song) = self.resume.track.clone().and_then(|p| self.index_of(&p)) else { return Task::none() };
         let source = self.resume.source.clone();
@@ -373,8 +374,7 @@ impl App {
                 self.preload_next();
                 Task::none()
             }
-            // nothing loaded yet (no cache at launch): resume now that the songs are known
-            (None, None) => self.resume_playback(),
+            (None, None) => Task::none(),
             // the playing song left the library (another music folder, or deleted): stop it rather than play on unseen
             (Some(_), None) => {
                 self.send(Command::Pause);
@@ -447,20 +447,18 @@ impl App {
         self.preload_next();
     }
 
+    /// Saves the volume, repeat and shuffle.
     pub(super) fn save_resume(&mut self) {
         self.last_save = Instant::now();
-        self.resume.track = self.now.map(|i| self.library.tracks[i].path.clone());
-        if let Some(s) = self.snap.filter(|s| s.serial > 0) {
-            self.resume.position_secs = s.pos_secs;
-        }
         self.resume.volume = self.volume;
         if let Err(e) = save(&self.paths.state.join("state.toml"), &self.resume) {
             eprintln!("spindle: can't save the resume state: {e}");
         }
     }
 
+    /// A volume turned since the last save is saved, at most every SAVE_EVERY (repeat and shuffle save at once).
     pub(super) fn save_now_and_then(&mut self) {
-        if self.playing() && self.last_save.elapsed() >= SAVE_EVERY {
+        if self.volume != self.resume.volume && self.last_save.elapsed() >= SAVE_EVERY {
             self.save_resume();
         }
     }
@@ -573,6 +571,22 @@ mod tests {
         let _ = app.act(Action::Select);
         let _ = update(&mut app, Message::FolderAnswer(true));
         assert_eq!(app.settings.music_folders, [first.clone()], "clicking Remove removes it");
+        let _ = music;
+    }
+
+    #[test]
+    fn the_state_file_is_written_only_when_the_volume_changed() {
+        let (mut app, music) = app_with("save-volume", |m| ResumeState { track: Some(m.join("01.mp3")), ..ResumeState::default() });
+        let file = app.paths.state.join("state.toml");
+        let _ = app.resume_playback();
+        let _ = app.play_pause();
+        assert!(pump(&mut app, 2.0, App::playing));
+        app.last_save -= super::SAVE_EVERY * 2;
+        app.save_now_and_then();
+        assert!(!file.exists(), "playing on its own writes nothing");
+        app.change_volume(-0.1);
+        app.save_now_and_then();
+        assert!((crate::config::load::<ResumeState>(&file).volume - app.volume).abs() < 1e-6, "a new volume is saved");
         let _ = music;
     }
 

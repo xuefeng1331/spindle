@@ -12,7 +12,7 @@ The library today is `~/Music/Nhạc YvY`: 142 MP3s in five folders (`china` 26,
 
 ## Goals
 
-- Daily driver for the local library: reliable, quick to find a song, and remembers where you were.
+- Daily driver for the local library: reliable and quick to find a song. (Changed 2026-11-29: it no longer remembers where you were; each launch starts with nothing loaded and the library closed, keeping only volume, repeat and shuffle.)
 - Tactile:
   - grab the record to scrub;
   - the click wheel, driven by mouse wheel, touchpad or circular drag;
@@ -239,7 +239,7 @@ Single binary, one crate with modules:
 | `mpris` | async (zbus, `mpris-server`) | Player and metadata, including a `file://` art URL to the cached cover, plus position and controls. |
 | `lyrics` | worker thread | `.lrc` parsing, cache, LRCLIB fetch. |
 | `ui` | main (iced) | Body, record, wheel and library widgets; animation; input; settings. |
-| `config` | any | `~/.config/spindle/config.toml` (settings) and `~/.local/state/spindle/state.toml` (resume state). |
+| `config` | any | `~/.config/spindle/config.toml` (settings) and `~/.local/state/spindle/state.toml` (volume, repeat, shuffle). |
 
 UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume, Next, Prev, Tick, ...). Engine → UI: a state snapshot (position, rate, track, levels) the UI reads each frame. The UI animates only while something moves; a playing record counts as moving.
 
@@ -287,7 +287,7 @@ UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume
 - Leveling applies only once a track is analysed; the gain never changes in the middle of a song.
 - One record turn = 1.8 s of audio; long jumps use the progress bar or holding ⏮ / ⏭.
 - Defaults: vinyl audio, click sounds, leveling and visualizer on; crackle off.
-- Repeat and Shuffle included. Resume on restart.
+- Repeat and Shuffle included. No resume on restart (changed 2026-11-29).
 - Music folders (`~/Music` to start), folders listed flat. No live folder watching.
 - Playlists as `.m3u8` in the app's data folder, not in `~/Music`.
 - Lyrics: local `.lrc` first, then LRCLIB online (can be switched off); cached in `~/.cache`.

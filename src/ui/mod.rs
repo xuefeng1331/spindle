@@ -200,8 +200,7 @@ const FONTS: [&[u8]; 4] = [
 const VOLUME_SHOWN: Duration = Duration::from_millis(1200);
 
 pub fn run() -> iced::Result {
-    let expanded = load::<ResumeState>(&Paths::new().state.join("state.toml")).expanded;
-    let (w, h) = geometry::window(expanded);
+    let (w, h) = geometry::pocket_window(); // a launch starts with the library closed
     let (pw, ph) = geometry::screen_px((w, h));
     // the user's float-new-windows rule sizes every new window: take our size back once we're mapped
     std::thread::spawn(move || {
@@ -248,13 +247,9 @@ fn boot() -> (App, Task<Message>) {
     app.send(Command::Fx { vinyl: app.settings.vinyl_audio, crackle: app.settings.crackle, clicks: app.settings.clicks });
     app.send(Command::Volume(app.volume));
     app.reload_playlists();
-    let resumed = app.resume_playback();
-    if app.expanded {
-        app.show_playing();
-    }
     let fit = app.fit_titles();
     let scan = app.rescan();
-    (app, Task::batch([resumed, fit, scan]))
+    (app, Task::batch([fit, scan]))
 }
 
 /// The app as it starts, before it has told the engine anything.

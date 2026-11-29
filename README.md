@@ -71,7 +71,7 @@ Settings (on the pocket menu): colourway, music folders (add with the folder cho
 | What | Where |
 |---|---|
 | Settings | `~/.config/spindle/config.toml` |
-| Where you were (song, position, volume, queue) | `~/.local/state/spindle/state.toml` |
+| Volume, repeat and shuffle (each launch starts with nothing loaded and the library closed) | `~/.local/state/spindle/state.toml` |
 | Library, covers, lyrics | `~/.cache/spindle/` (`library.json`, `covers/`, `lyrics/`); safe to delete |
 | Playlists | `~/.local/share/spindle/playlists/*.m3u8` |
 

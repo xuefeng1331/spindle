@@ -53,14 +53,19 @@ pub enum QueueSource {
     All,
 }
 
-/// Where playback was when Spindle quit.
+/// The volume, repeat and shuffle, kept between launches, and where playback is in this run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ResumeState {
+    // where you were is this run's only: each launch starts with nothing loaded and the library closed
+    #[serde(skip)]
     pub track: Option<PathBuf>,
+    #[serde(skip)]
     pub position_secs: f64,
     pub volume: f32,
+    #[serde(skip)]
     pub expanded: bool,
+    #[serde(skip)]
     pub source: Option<QueueSource>,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -210,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_roundtrip() {
+    fn only_volume_repeat_and_shuffle_are_kept() {
         let path = tmp("resume").state.join("state.toml");
         let r = ResumeState {
             track: Some("/music/Không Đáng - 不值得.mp3".into()),
@@ -222,7 +227,13 @@ mod tests {
             shuffle: true,
         };
         save(&path, &r).unwrap();
-        assert_eq!(load::<ResumeState>(&path), r);
+        assert_eq!(load::<ResumeState>(&path), ResumeState { volume: 0.6, repeat: Repeat::One, shuffle: true, ..ResumeState::default() }, "not where you were");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("track") && !text.contains("position") && !text.contains("expanded") && !text.contains("source"));
+        // a file from before still loads, without them
+        std::fs::write(&path, "track = \"/m/a.mp3\"\nposition_secs = 12.0\nvolume = 0.5\nexpanded = true\nrepeat = \"all\"\nshuffle = false\n\n[source]\nfolder = \"/m\"\n").unwrap();
+        assert_eq!(load::<ResumeState>(&path), ResumeState { volume: 0.5, repeat: Repeat::All, ..ResumeState::default() });
+        assert!(!path.with_file_name("state.toml.bad").exists());
     }
 
     #[test]
