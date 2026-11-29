@@ -364,8 +364,9 @@ impl App {
         self.flash = Some((Instant::now(), Flash::Volume));
     }
 
-    /// r, the repeat icon or a held centre button: Off → All → One, saved and shown for a moment.
+    /// r, the repeat icon or a held centre button: Off → All → One, with the wheel's click, saved and shown for a moment.
     pub(super) fn cycle_repeat(&mut self) {
+        self.send(Command::Tick); // silent when Click sounds is off
         self.set_order(self.resume.shuffle, settings::next_repeat(self.resume.repeat));
         self.flash = Some((Instant::now(), Flash::Repeat));
     }
