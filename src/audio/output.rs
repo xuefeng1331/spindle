@@ -30,6 +30,13 @@ impl Output for cpal::Stream {
     }
 }
 
+/// Whether an error from the stream means it is gone and must be rebuilt.
+fn ends_the_stream(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind::*;
+    // cpal: an xrun is one late cycle, and DeviceChanged means the stream already follows the new default device
+    !matches!(kind, Xrun | DeviceChanged | RealtimeDenied)
+}
+
 pub fn open(mixer: Mixer, lost: Lost) -> anyhow::Result<cpal::Stream> {
     let shared = mixer.shared();
     let mut mixer = Some(mixer);
@@ -67,7 +74,11 @@ pub fn open(mixer: Mixer, lost: Lost) -> anyhow::Result<cpal::Stream> {
                     m.render(out);
                     shared.worst_callback_us.fetch_max(start.elapsed().as_micros() as u32, Relaxed);
                 },
-                move |_| lost(),
+                move |e: cpal::Error| {
+                    if ends_the_stream(e.kind()) {
+                        lost()
+                    }
+                },
                 None,
             );
             match built {
@@ -81,4 +92,21 @@ pub fn open(mixer: Mixer, lost: Lost) -> anyhow::Result<cpal::Stream> {
         }
     }
     Err(last_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn xruns_and_route_changes_keep_the_stream() {
+        // PipeWire reports these on a stream that keeps playing; rebuilding it would cut the sound and spin the record up again
+        for kind in [ErrorKind::Xrun, ErrorKind::DeviceChanged, ErrorKind::RealtimeDenied] {
+            assert!(!ends_the_stream(kind), "{kind:?}");
+        }
+        for kind in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated, ErrorKind::HostUnavailable, ErrorKind::BackendError] {
+            assert!(ends_the_stream(kind), "{kind:?}");
+        }
+    }
 }
