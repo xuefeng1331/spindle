@@ -4,7 +4,8 @@ use iced::mouse::{self, Cursor};
 use iced::widget::canvas::Event;
 use iced::widget::image::Handle;
 use iced::widget::{canvas, container, image, stack};
-use iced::{Element, Length, Padding, Point, Radians, Rectangle, Renderer, Rotation, Theme, Vector};
+use iced::widget::canvas::{Frame, LineCap, Path, Stroke};
+use iced::{Color, Element, Length, Padding, Point, Radians, Rectangle, Renderer, Rotation, Size, Theme, Vector};
 use std::collections::VecDeque;
 use std::f64::consts::{PI, TAU};
 use std::time::Instant;
@@ -101,6 +102,40 @@ pub fn view<'a>(pictures: &'a Pictures, label: &'a Handle, angle: f32, pos_secs:
     container(disc).padding(Padding { top: at.y, left: at.x, ..Padding::ZERO }).into()
 }
 
+/// The visualizer: 48 bars around the record from radius 54 to 54 + 10·v, clipped to the inside of the screen
+/// (a full bar would reach 2 px into the bezel above the record).
+pub fn ring<'a>(bands: [f32; super::vis::BANDS], accent: Color, expanded: bool) -> Element<'a, Message> {
+    let c = g::record_centre(expanded);
+    let inner = super::draw::shrink(g::screen(expanded), 8.0);
+    let square = Rectangle::new(c - Vector::new(64.0, 64.0), Size::new(128.0, 128.0));
+    let area = square.intersection(&inner).unwrap_or(square);
+    let ring = canvas(Ring { bands, accent, centre: c - Vector::new(area.x, area.y) }).width(area.width).height(area.height);
+    container(ring).padding(Padding { top: area.y, left: area.x, ..Padding::ZERO }).into()
+}
+
+struct Ring {
+    bands: [f32; super::vis::BANDS],
+    accent: Color,
+    centre: Point,
+}
+
+impl canvas::Program<Message> for Ring {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let stroke = Stroke::default().with_width(2.0).with_color(Color { a: 0.7, ..self.accent }).with_line_cap(LineCap::Butt);
+        let n = self.bands.len();
+        for (b, &v) in self.bands.iter().enumerate().filter(|&(_, &v)| v > 0.02) {
+            // the lowest band at twelve o'clock, rising clockwise
+            let a = b as f32 / n as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let dir = Vector::new(a.cos(), a.sin());
+            f.stroke(&Path::line(self.centre + dir * 54.0, self.centre + dir * (54.0 + 10.0 * v)), stroke);
+        }
+        vec![f.into_geometry()]
+    }
+}
+
 /// Catches a hand on the record.
 struct Pad {
     pos_secs: f64,
@@ -152,7 +187,7 @@ impl canvas::Program<Message> for Pad {
     }
 
     fn draw(&self, _: &PadState, _: &Renderer, _: &Theme, _: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
-        vec![] // Task 22 draws the visualizer ring here
+        vec![]
     }
 
     fn mouse_interaction(&self, st: &PadState, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {

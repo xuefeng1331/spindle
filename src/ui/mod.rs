@@ -11,6 +11,7 @@ mod playlists;
 pub mod pocket;
 pub mod record;
 pub mod settings;
+pub mod vis;
 pub mod wheel;
 
 use crate::audio::engine::{Command, Engine, EngineEvent, Snapshot};
@@ -83,6 +84,8 @@ pub struct App {
     /// While the record is held: whether it was playing when the hand landed.
     held_while_playing: Option<bool>,
     hold: Option<nowplaying::Hold>,
+    spectrum: vis::Spectrum,
+    bands: [f32; vis::BANDS],
     volume_shown: Option<Instant>,
     busy_until: Instant,
     last_save: Instant,
@@ -224,6 +227,8 @@ fn boot() -> (App, Task<Message>) {
         labels: HashMap::new(),
         held_while_playing: None,
         hold: None,
+        spectrum: vis::Spectrum::new(crate::audio::output::RATE),
+        bands: [0.0; vis::BANDS],
         volume_shown: None,
         busy_until: Instant::now(),
         last_save: Instant::now(),
@@ -377,6 +382,25 @@ impl App {
         self.seek(h.target)
     }
 
+    /// Feeds the music played since the last frame to the visualizer.
+    fn drain_vis(&mut self) {
+        if !self.settings.visualizer {
+            return;
+        }
+        let Some(e) = &self.engine else { return };
+        let Ok(mut tap) = e.vis.lock() else { return };
+        let n = tap.slots();
+        if n == 0 {
+            return;
+        }
+        if let Ok(chunk) = tap.read_chunk(n) {
+            let (a, b) = chunk.as_slices();
+            self.spectrum.push(a);
+            self.bands = *self.spectrum.update(b);
+            chunk.commit_all();
+        }
+    }
+
     fn animating(&self) -> bool {
         let now = Instant::now();
         self.snap.is_some_and(|s| s.playing || s.rate != 0.0)
@@ -488,7 +512,10 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 return iced::widget::operation::focus(library_view::SEARCH);
             }
         }
-        Message::Frame => app.save_now_and_then(),
+        Message::Frame => {
+            app.save_now_and_then();
+            app.drain_vis();
+        }
         Message::Quit => {
             app.save_resume();
             return iced::exit();
@@ -517,7 +544,12 @@ fn view(app: &App) -> Element<'_, Message> {
         expanded,
     };
     let screen: Element<'_, Message> = if app.screen == PocketScreen::NowPlaying {
-        stack![nowplaying::view(np), record::view(&app.pictures, label.map_or(&app.blank, |l| &l.image), record::record_angle(pos), pos, expanded)].into()
+        let ring: Element<'_, Message> = if app.settings.visualizer && app.playing() {
+            record::ring(app.bands, colourway.palette().accent, expanded)
+        } else {
+            iced::widget::Space::new().into()
+        };
+        stack![nowplaying::view(np), ring, record::view(&app.pictures, label.map_or(&app.blank, |l| &l.image), record::record_angle(pos), pos, expanded)].into()
     } else {
         app.pocket_view()
     };

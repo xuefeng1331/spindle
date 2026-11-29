@@ -273,9 +273,10 @@ impl Mixer {
         let from = self.level;
         for (i, f) in chunk.chunks_exact_mut(2).enumerate() {
             let g = from + (target - from) * (i + 1) as f32 / frames as f32;
+            // the ring shows the song (levelled), not the volume knob: muted or quiet, it still moves
+            let _ = self.vis.push((f[0] + f[1]) * 0.5);
             f[0] *= g;
             f[1] *= g;
-            let _ = self.vis.push((f[0] + f[1]) * 0.5);
         }
         self.level = target;
     }
@@ -501,6 +502,23 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 8192, "full ring, the rest dropped");
+    }
+
+    #[test]
+    fn visualizer_sees_the_music_whatever_the_volume() {
+        let mut r = rig();
+        r.send(MixerMsg::Volume(0.0));
+        r.send(MixerMsg::Mute(true));
+        r.load("sine440_2s.mp3", 1, 0.0);
+        let mut out = vec![0.0; 1024];
+        for _ in 0..8 {
+            r.mixer.render(&mut out);
+        }
+        let mut peak = 0.0f32;
+        while let Ok(x) = r.vis.pop() {
+            peak = peak.max(x.abs());
+        }
+        assert!(peak > 0.1, "silent output, but the ring still shows the song: {peak}");
     }
 
     #[test]
