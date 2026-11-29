@@ -5,6 +5,7 @@ use super::keys::Action;
 use super::draw::{linear, rounded, shrink};
 use super::geometry::{self as g, BODY_RADIUS};
 use crate::palette::{Colourway, SCREEN_BEZEL, SCREEN_BOTTOM, SCREEN_TOP};
+use iced::advanced::image::Handle;
 use iced::mouse::{self, Button, Cursor};
 use iced::widget::canvas::{self, Event, Frame, Path, Stroke, path::Arc};
 use iced::{Color, Point, Radians, Rectangle, Renderer, Size, Theme};
@@ -17,12 +18,30 @@ pub struct BodyCanvas {
     pub open: f32,
     /// The window is being resized with it.
     pub sliding: bool,
+    /// A picture covers the pocket's face (drawn by `Face`, under this), so the aluminium starts right of it.
+    pub skinned: bool,
 }
 
 #[derive(Default)]
 pub struct State {
     cache: canvas::Cache,
-    drawn: Cell<Option<(Colourway, u32, bool)>>,
+    drawn: Cell<Option<(Colourway, u32, bool, bool)>>,
+}
+
+/// The picture on the pocket's face: the image, where it goes, and its tilt in degrees. A canvas of its own under the
+/// body's, because a canvas draws its images over its shapes and the screen's bezel must stay on top.
+pub struct Face(pub Option<(Handle, Rectangle, f32)>);
+
+impl canvas::Program<Message> for Face {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
+        let Some((h, at, tilt)) = &self.0 else { return vec![] };
+        let mut f = Frame::new(renderer, bounds.size());
+        // on the pocket's face only (the window's rounding cuts its corners); the library's frame stays aluminium
+        f.with_clip(g::body(0.0), |f| f.draw_image(*at, canvas::Image::new(h.clone()).rotation(Radians(tilt.to_radians()))));
+        vec![f.into_geometry()]
+    }
 }
 
 impl canvas::Program<Message> for BodyCanvas {
@@ -45,20 +64,23 @@ impl canvas::Program<Message> for BodyCanvas {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
-        let key = (self.colourway, self.open.to_bits(), self.sliding);
+        let key = (self.colourway, self.open.to_bits(), self.sliding, self.skinned);
         if state.drawn.replace(Some(key)) != Some(key) {
             state.cache.clear();
         }
-        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.open, self.sliding))]
+        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.open, self.sliding, self.skinned))]
     }
 }
 
-fn paint(f: &mut Frame, colourway: Colourway, open: f32, sliding: bool) {
+fn paint(f: &mut Frame, colourway: Colourway, open: f32, sliding: bool, skinned: bool) {
     let body = g::body_painted(open, sliding);
     let p = colourway.palette();
+    let from = if skinned { g::BODY_W } else { f32::MIN };
     // shaded across the body itself, so the shading stays put when the slide starts and ends
-    f.fill(&rounded(body, BODY_RADIUS), linear(g::body(open), 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
-    brush(f, body, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
+    if let Some(metal) = cut_rounded(body, BODY_RADIUS, from) {
+        f.fill(&metal, linear(g::body(open), 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
+    }
+    brush(f, body, from, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
     edges(f, body);
     grip(f, open, colourway.is_light());
     bezel(f, g::screen(), f32::MIN);
@@ -107,10 +129,10 @@ fn grip(f: &mut Frame, open: f32, light: bool) {
     f.fill(&rounded(Rectangle { width: 1.0, ..lip }, 0.5), Color::from_rgba(1.0, 1.0, 1.0, if light { 0.6 } else { 0.12 }));
 }
 
-/// Vertical 1 px lines every 3 px, trimmed to the rounded corners.
-fn brush(f: &mut Frame, body: Rectangle, colour: Color) {
+/// Vertical 1 px lines every 3 px from `from` on, trimmed to the rounded corners.
+fn brush(f: &mut Frame, body: Rectangle, from: f32, colour: Color) {
     let r = BODY_RADIUS;
-    let mut x = 0.0;
+    let mut x = (from - body.x).max(0.0);
     while x < body.width {
         let cx = x + 0.5;
         let d = r - cx.min(body.width - cx).min(r); // how far into a corner this column is

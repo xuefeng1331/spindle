@@ -224,7 +224,9 @@ Every action works without a mouse.
 
 **Gapless.** symphonia's gapless mode trims encoder delay and padding. The next track is opened and decoded before the current one ends.
 
-**Settings** (reached with ≡ from the pocket view): colourway, music folders, vinyl audio, crackle, click sounds, leveling, visualizer, online lyrics, Rescan.
+**Settings** (reached with ≡ from the pocket view): colourway, picture, music folders, vinyl audio, crackle, click sounds, leveling, visualizer, online lyrics, Rescan.
+
+**Picture** (added 2026-11-29). A picture of the user's on the pocket's face in place of the aluminium, like a decal: the screen's bezel, the wheel, the edge light and shade and the library's grip stay on top, and the wheel, accent and the frame around the library keep the colourway. The picture always covers the face: 100% zoom is the smallest scale that covers it at the current tilt, and Left–right and Up–down choose which part shows within the room that leaves (0% one end, 100% the other). Settings › Picture: Choose a picture (the desktop's file chooser), Type a path, Zoom (100–400%, 2% a step), Tilt (−180° to 180°, 1° a step), Left–right and Up–down (0–100%, 1% a step), Remove picture. Selecting a knob gives it the wheel and the arrow keys until Enter, the centre button, ≡ or Esc lets go; each turn is saved. The picture is read in the background, turned as its camera recorded, and kept at most 1600 px on its long side. Liquid glass was considered and dropped.
 
 ## Structure
 
@@ -246,7 +248,7 @@ UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume
 **Hyprland window.**
 - Set an app id so the user can add `windowrule = float` for it; ship the rule in the README.
 - No title bar. Dragging the body moves the window (`xdg_toplevel.move`).
-- When expanding, the window grows to the right with its top-left corner held (on Hyprland through the IPC socket, whose resize otherwise keeps the centre), then the body slides out inside it over 240 ms. Near the monitor's right edge it first moves left just far enough for the library to fit, and moves back when the library closes. Collapsing slides the body in first and shrinks the window last. Either way an old picture the compositor shows for a frame is in the right place.
+- When expanding, the window grows to the right with its top-left corner held (on Hyprland through the IPC socket, whose resize otherwise keeps the centre). Near the monitor's right edge it first moves left just far enough for the library to fit, and moves back when the library closes. (Changed 2026-11-29: the window is resized on every frame of the 240 ms slide, so it is always the body and keeps its shadow. While it slides the body is painted past its edge, so a frame where the compositor stretches an older, narrower picture shows only more aluminium, and closing never shrinks the window past the picture already drawn. Before, the window grew first and the body slid inside it with the shadow hidden, which flickered.)
 
 ## Testing
 

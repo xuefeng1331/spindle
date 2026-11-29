@@ -26,6 +26,8 @@ pub enum PocketScreen {
     MusicFolders,
     /// "Add to playlist" for this song: the playlists, then "+ New playlist".
     AddTo(usize),
+    /// Settings › Picture: choose it, then its knobs.
+    Picture,
 }
 
 /// How long a new pocket screen takes to slide into place.
@@ -50,7 +52,7 @@ impl PocketScreen {
         match self {
             PocketScreen::Menu => 0,
             PocketScreen::NowPlaying | PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => 1,
-            PocketScreen::Folder(_) | PocketScreen::Playlist(_) | PocketScreen::AddTo(_) | PocketScreen::MusicFolders => 2,
+            PocketScreen::Folder(_) | PocketScreen::Playlist(_) | PocketScreen::AddTo(_) | PocketScreen::MusicFolders | PocketScreen::Picture => 2,
         }
     }
 
@@ -61,7 +63,7 @@ impl PocketScreen {
             PocketScreen::Menu => PocketScreen::NowPlaying,
             PocketScreen::Folder(_) => PocketScreen::Folders,
             PocketScreen::Playlist(_) => PocketScreen::Playlists,
-            PocketScreen::MusicFolders => PocketScreen::Settings,
+            PocketScreen::MusicFolders | PocketScreen::Picture => PocketScreen::Settings,
             PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => PocketScreen::Menu,
             // App::back returns to where the list was opened from
             PocketScreen::AddTo(_) => PocketScreen::NowPlaying,
@@ -160,6 +162,7 @@ impl App {
             PocketScreen::Settings => settings::ROWS.len(),
             // the folders, then "+ Add folder" and "+ Type a path"
             PocketScreen::MusicFolders => self.settings.music_folders.len() + 2,
+            PocketScreen::Picture => self.picture_rows(),
         }
     }
 
@@ -184,6 +187,7 @@ impl App {
             self.pushed = Some((std::time::Instant::now(), dir));
         }
         self.asking = None;
+        self.adjusting = false;
         self.screen = to;
     }
 
@@ -240,9 +244,10 @@ impl App {
                 } else if sel == n {
                     settings::pick_folder()
                 } else {
-                    self.type_folder()
+                    self.type_path()
                 }
             }
+            PocketScreen::Picture => self.select_picture_row(sel),
             PocketScreen::Playlists if sel < self.playlists.len() => self.open(PocketScreen::Playlist(sel)),
             PocketScreen::Playlists => self.start_naming(None, None),
             PocketScreen::Playlist(p) => {
@@ -332,7 +337,14 @@ impl App {
                 let rows = list(songs.len(), row, cursor, accent, "No songs yet.\nPress a on a song to add it here.".into());
                 self.with_card(rows, Question::DeletePlaylist(pi), accent)
             }
-            PocketScreen::MusicFolders if self.root_input.is_some() => self.root_view(),
+            PocketScreen::MusicFolders | PocketScreen::Picture if self.root_input.is_some() => self.root_view(),
+            PocketScreen::Picture => {
+                let row = |i: usize| {
+                    let (text, value) = self.picture_row(i);
+                    Row { text: text.into(), value, strong: false }
+                };
+                list(self.picture_rows(), row, cursor, accent, String::new())
+            }
             PocketScreen::MusicFolders => {
                 let folders = &self.settings.music_folders;
                 let row = |i: usize| match folders.get(i) {

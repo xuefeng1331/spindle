@@ -1,5 +1,6 @@
 //! The window: an iced application drawing the aluminium body, the record, the screen and the wheel.
 mod ask;
+mod picture;
 pub mod body;
 mod cut;
 mod draw;
@@ -83,6 +84,12 @@ pub struct App {
     /// Selecting a music folder asked to remove it: selecting again does, Back keeps it.
     /// A question in a card (remove a folder, delete a playlist), waiting for its answer.
     asking: Option<ask::Asking>,
+    /// The picture on the pocket's face, read and ready to draw.
+    skin: Option<picture::Loaded>,
+    /// The last picture chosen couldn't be read.
+    picture_failed: bool,
+    /// A knob on the Picture screen has the wheel.
+    adjusting: bool,
     /// None when no audio output could be opened: the player still opens, silent.
     engine: Option<Engine>,
     /// The engine's state, read at every message.
@@ -157,6 +164,9 @@ pub enum Message {
     Fitted(Parcel<HashMap<PathBuf, (String, String)>>),
     /// The folder chooser closed: the folder, and whether it closed too quickly to have been shown.
     FolderPicked(Option<PathBuf>, bool),
+    /// The picture chooser's answer, as for folders.
+    PicturePicked(Option<PathBuf>, bool),
+    PictureLoaded(PathBuf, Result<picture::Loaded, String>),
     /// The card's answer: do it (true), or keep things as they are.
     Answer(bool),
     RootTyped(String),
@@ -250,7 +260,8 @@ fn boot() -> (App, Task<Message>) {
     app.reload_playlists();
     let fit = app.fit_titles();
     let scan = app.rescan();
-    (app, Task::batch([fit, scan]))
+    let picture = app.settings.picture.as_ref().map_or_else(Task::none, |p| picture::load_task(p.path.clone()));
+    (app, Task::batch([fit, scan, picture]))
 }
 
 /// The app as it starts, before it has told the engine anything.
@@ -293,6 +304,9 @@ fn new_app(
         naming: None,
         picker_from: PocketScreen::NowPlaying,
         asking: None,
+        skin: None,
+        picture_failed: false,
+        adjusting: false,
         engine,
         snap: None,
         queue: None,
@@ -380,7 +394,7 @@ impl App {
             self.naming = None;
             return Task::none();
         }
-        if let Some(done) = self.ask_key(a) {
+        if let Some(done) = self.ask_key(a).or_else(|| self.adjust_key(a)) {
             return done;
         }
         match a {
@@ -461,6 +475,10 @@ impl App {
                 WheelButton::Menu => return self.answer(false),
                 _ => {}
             }
+        }
+        if self.adjusting && matches!(b, WheelButton::Centre | WheelButton::Menu) {
+            self.adjusting = false;
+            return Task::none();
         }
         match b {
             WheelButton::PlayPause => self.play_pause(),
@@ -590,6 +608,8 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             // on the now-playing screen the wheel is the volume knob, clockwise louder; in lists it moves the selection
             if app.asking.is_some() {
                 app.choose(n < 0); // anticlockwise to the doing button on the left
+            } else if app.adjusting {
+                app.nudge(n);
             } else if app.lib_has_keys() {
                 app.lib_move(n);
             } else if app.screen == PocketScreen::NowPlaying {
@@ -647,7 +667,10 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         Message::FolderPicked(Some(p), _) => return app.add_folder(p),
         Message::Answer(yes) => return app.answer(yes),
         // no chooser appeared (no portal): ask for the path instead
-        Message::FolderPicked(None, true) => return app.type_folder(),
+        Message::FolderPicked(None, true) | Message::PicturePicked(None, true) => return app.type_path(),
+        Message::PicturePicked(Some(p), _) => return app.use_picture(p),
+        Message::PicturePicked(None, false) => {}
+        Message::PictureLoaded(p, l) => app.picture_loaded(p, l),
         Message::FolderPicked(None, false) => {}
         Message::RootTyped(t) => {
             app.root_input = Some(t);
@@ -783,7 +806,8 @@ fn view(app: &App) -> Element<'_, Message> {
     // kept while waiting for the window to grow, so the search can take focus
     let library: Element<'_, Message> = if app.expanded || open > 0.0 { slid(app.library_view(), open) } else { iced::widget::Space::new().into() };
     stack![
-        canvas(body::BodyCanvas { colourway, open, sliding }).width(Length::Fill).height(Length::Fill),
+        canvas(body::Face(app.skin_placed())).width(Length::Fill).height(Length::Fill),
+        canvas(body::BodyCanvas { colourway, open, sliding, skinned: app.skin.is_some() }).width(Length::Fill).height(Length::Fill),
         library,
         screen,
         canvas(wheel::WheelWidget { colourway, open }).width(Length::Fill).height(Length::Fill),

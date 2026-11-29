@@ -17,6 +17,28 @@ pub struct Settings {
     pub leveling: bool,
     pub visualizer: bool,
     pub online_lyrics: bool,
+    /// A picture on the pocket's face instead of the colourway's aluminium.
+    pub picture: Option<Picture>,
+}
+
+/// The picture on the pocket's face, and how it sits there. It always covers the face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Picture {
+    pub path: PathBuf,
+    /// 100 just covers the face; up to 400.
+    pub zoom: u16,
+    /// Degrees clockwise, -180 to 180.
+    pub tilt: i16,
+    /// Which part shows: 0 the left (top) of the picture, 100 its right (bottom).
+    pub x: u8,
+    pub y: u8,
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        Self { path: PathBuf::new(), zoom: 100, tilt: 0, x: 50, y: 50 }
+    }
 }
 
 impl Default for Settings {
@@ -30,6 +52,7 @@ impl Default for Settings {
             leveling: true,
             visualizer: true,
             online_lyrics: true,
+            picture: None,
         }
     }
 }
@@ -175,6 +198,19 @@ mod tests {
         let root = std::env::temp_dir().join(format!("spindle-config-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         Paths::under(&root)
+    }
+
+    #[test]
+    fn a_picture_keeps_how_it_sits_and_starts_centred() {
+        let path = tmp("picture").config.join("config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(Settings::default().picture, None);
+        std::fs::write(&path, "[picture]\npath = \"/p/a.jpg\"\n").unwrap();
+        let p = load::<Settings>(&path).picture.unwrap();
+        assert_eq!((p.path.to_str().unwrap(), p.zoom, p.tilt, p.x, p.y), ("/p/a.jpg", 100, 0, 50, 50));
+        let s = Settings { picture: Some(Picture { zoom: 180, tilt: -12, x: 0, y: 100, ..p }), ..Settings::default() };
+        save(&path, &s).unwrap();
+        assert_eq!(load::<Settings>(&path), s);
     }
 
     #[test]

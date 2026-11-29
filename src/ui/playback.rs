@@ -540,7 +540,7 @@ mod tests {
         assert!(std::fs::read_to_string(app.paths.config.join("config.toml")).unwrap().contains("other"), "saved");
 
         app.screen = PocketScreen::Settings;
-        app.set_sel(1);
+        app.set_sel(super::super::settings::ROWS.iter().position(|&r| r == Row::MusicFolder).unwrap());
         let _ = app.act(Action::Select); // Settings › Music folders
         assert_eq!(app.screen, PocketScreen::MusicFolders);
         app.set_sel(1);
@@ -602,6 +602,56 @@ mod tests {
         let _ = update(&mut app, Message::Answer(true));
         assert!(names(&app).is_empty(), "clicking Delete deletes it");
         let _ = music;
+    }
+
+    #[test]
+    fn a_picture_is_chosen_and_set_with_the_wheel() {
+        use super::super::{Message, PocketScreen, keys::Action, picture, settings::{ROWS, Row}, update, wheel::WheelButton};
+        let (mut app, music) = app_with("picture", |_| ResumeState::default());
+        let art = music.parent().unwrap().parent().unwrap().join("art.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 40, 40, 255])).save(&art).unwrap();
+        let knobs = |app: &App| app.settings.picture.as_ref().map(|p| (p.zoom, p.tilt, p.x, p.y));
+
+        app.screen = PocketScreen::Settings;
+        app.set_sel(ROWS.iter().position(|&r| r == Row::Picture).unwrap());
+        let _ = app.act(Action::Select);
+        assert_eq!((app.screen, app.setting_value(Row::Picture)), (PocketScreen::Picture, "None".to_string()));
+        app.set_sel(1); // "Type a path"
+        let _ = app.act(Action::Select);
+        let _ = update(&mut app, Message::RootTyped(music.display().to_string()));
+        let _ = update(&mut app, Message::RootSubmitted);
+        assert!(app.root_error.as_deref().is_some_and(|e| e.ends_with("isn't a picture.")), "a folder isn't taken: {:?}", app.root_error);
+        let _ = update(&mut app, Message::RootTyped(art.display().to_string()));
+        let _ = update(&mut app, Message::RootSubmitted);
+        assert!(app.root_input.is_none());
+        let _ = update(&mut app, Message::PictureLoaded(art.clone(), picture::load(&art)));
+        assert_eq!((app.setting_value(Row::Picture), knobs(&app), app.skin.is_some()), ("art.png".to_string(), Some((100, 0, 50, 50)), true));
+
+        app.set_sel(2); // Zoom
+        let _ = app.act(Action::Select);
+        assert!(app.adjusting, "selecting a knob turns it with the wheel");
+        let _ = update(&mut app, Message::Wheel(3));
+        let _ = app.act(Action::SeekBack5);
+        assert_eq!(knobs(&app), Some((104, 0, 50, 50)), "the wheel and ← turn the zoom");
+        let _ = app.press(WheelButton::Centre);
+        let _ = update(&mut app, Message::Wheel(1));
+        assert_eq!((app.adjusting, knobs(&app), app.cursor().sel), (false, Some((104, 0, 50, 50)), 3), "the centre button lets go; the wheel moves in the list again");
+        let _ = app.act(Action::Select); // Tilt
+        let _ = update(&mut app, Message::Wheel(-400));
+        let _ = app.act(Action::Back);
+        assert_eq!((knobs(&app), app.adjusting, app.screen), (Some((104, -180, 50, 50)), false, PocketScreen::Picture), "tilt stops at -180°; Back lets go and stays");
+        app.set_sel(4); // Left–right
+        let _ = app.act(Action::Select);
+        let _ = app.act(Action::Up);
+        let _ = update(&mut app, Message::Wheel(90));
+        let _ = app.press(WheelButton::Menu);
+        assert_eq!(knobs(&app), Some((104, -180, 100, 50)), "it stops at 100%");
+        let saved = crate::config::load::<crate::config::Settings>(&app.paths.config.join("config.toml"));
+        assert_eq!(saved.picture, app.settings.picture, "saved as it turns");
+
+        app.set_sel(6); // Remove picture
+        let _ = app.act(Action::Select);
+        assert_eq!((app.settings.picture.clone(), app.skin.is_some(), app.setting_value(Row::Picture)), (None, false, "None".to_string()));
     }
 
     #[test]

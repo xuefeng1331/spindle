@@ -40,7 +40,7 @@ hl.window_rule({
 })
 ```
 
-Leave the size and rounding out: Spindle sets its own size (336×609, or 1020×609 expanded) once its window appears, rounds the window like its body, hides the shadow while the library slides, and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle sets the same things for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
+Leave the size and rounding out: Spindle sets its own size (336×609, or 1020×609 expanded) once its window appears, rounds the window like its body, resizes it with the body as the library slides (so it keeps its shadow), and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle sets the same things for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
 
 ## Using it
 
@@ -64,7 +64,7 @@ Grab the record and turn it to scrub. The click wheel scrolls with the mouse whe
 | Shift+Delete | Delete the playlist (a card asks Delete or Keep, by wheel, keys or mouse) |
 | F2 | Rename the playlist |
 
-Settings (on the pocket menu): colourway, music folders (add with the folder chooser or a typed path; select one to remove it: a card asks Remove or Keep, by wheel, keys or mouse), repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.
+Settings (on the pocket menu): colourway, picture (a picture of yours on the pocket's face instead of the aluminium: choose it or type its path, then select Zoom, Tilt, Left–right or Up–down and turn the wheel or press the arrow keys; Enter, ≡ or Esc lets go), music folders (add with the folder chooser or a typed path; select one to remove it: a card asks Remove or Keep, by wheel, keys or mouse), repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.
 
 ## Where the files live
 

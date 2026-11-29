@@ -14,6 +14,7 @@ pub const ROOT_INPUT: &str = "music-root";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Colour,
+    Picture,
     MusicFolder,
     Repeat,
     Shuffle,
@@ -26,8 +27,9 @@ pub enum Row {
     Rescan,
 }
 
-pub const ROWS: [Row; 11] = [
+pub const ROWS: [Row; 12] = [
     Row::Colour,
+    Row::Picture,
     Row::MusicFolder,
     Row::Repeat,
     Row::Shuffle,
@@ -44,6 +46,7 @@ impl Row {
     pub fn label(self) -> &'static str {
         match self {
             Row::Colour => "Colour",
+            Row::Picture => "Picture",
             Row::MusicFolder => "Music folders",
             Row::Repeat => "Repeat",
             Row::Shuffle => "Shuffle",
@@ -109,6 +112,7 @@ impl App {
         let s = &self.settings;
         match row {
             Row::Colour => s.colourway.name().into(),
+            Row::Picture => s.picture.as_ref().map_or_else(|| "None".into(), |p| super::picture::file_name(&p.path)),
             Row::MusicFolder => match &s.music_folders[..] {
                 [] => "None".into(),
                 [one] => tail(&super::home_relative(one), 14),
@@ -139,6 +143,10 @@ impl App {
             }
             Row::MusicFolder => {
                 self.go(PocketScreen::MusicFolders);
+                return Task::none();
+            }
+            Row::Picture => {
+                self.go(PocketScreen::Picture);
                 return Task::none();
             }
             Row::Repeat => {
@@ -204,14 +212,14 @@ impl App {
         self.start_rescan()
     }
 
-    /// Opens the field for typing a music folder's path.
-    pub(super) fn type_folder(&mut self) -> Task<Message> {
+    /// Opens the field for typing a path: a music folder's, or on the Picture screen a picture's.
+    pub(super) fn type_path(&mut self) -> Task<Message> {
         self.root_input = Some("~/".into());
         self.root_error = None;
         iced::widget::operation::focus(ROOT_INPUT)
     }
 
-    /// Enter in the typed music folder: take it if it is a folder, else say why not.
+    /// Enter in the typed path: take it if it is a folder (a file, for a picture), else say why not.
     pub(super) fn submit_root(&mut self) -> Task<Message> {
         let Some(typed) = self.root_input.clone() else { return Task::none() };
         let t = typed.trim();
@@ -220,25 +228,30 @@ impl App {
             None if t == "~" => dirs::home_dir().unwrap_or_default(),
             None => PathBuf::from(t),
         };
-        if !path.is_dir() {
-            self.root_error = Some(format!("{t} isn't a folder."));
+        let picture = self.screen == PocketScreen::Picture;
+        if picture && !path.is_file() || !picture && !path.is_dir() {
+            self.root_error = Some(format!("{t} isn't a {}.", if picture { "picture" } else { "folder" }));
             return Task::none();
         }
         self.root_input = None;
         self.root_error = None;
-        self.add_folder(path)
+        if picture { self.use_picture(path) } else { self.add_folder(path) }
     }
 
-    /// The music folder typed by hand: the field, and a hint or what went wrong.
+    /// The path typed by hand: the field, and a hint or what went wrong.
     pub(super) fn root_view(&self) -> Element<'_, Message> {
         let panel = g::screen();
         let typed = self.root_input.as_deref().unwrap_or_default();
-        let note = self.root_error.clone().unwrap_or_else(|| "Enter adds it. Esc cancels.".into());
+        let (title, example, enter) = match self.screen {
+            PocketScreen::Picture => ("Use a picture", "~/Pictures/photo.jpg", "Enter uses it. Esc cancels."),
+            _ => ("Add a music folder", "~/Music", "Enter adds it. Esc cancels."),
+        };
+        let note = self.root_error.clone().unwrap_or_else(|| enter.into());
         let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
         let content = column![
-            text("Add a music folder").size(12).font(semibold),
+            text(title).size(12).font(semibold),
             container(super::ime::field(
-                text_input("~/Music", typed)
+                text_input(example, typed)
                     .id(ROOT_INPUT)
                     .on_input(Message::RootTyped)
                     .on_submit(Message::RootSubmitted)
@@ -316,7 +329,7 @@ mod tests {
         let labels: Vec<_> = ROWS.iter().map(|r| r.label()).collect();
         assert_eq!(
             labels,
-            ["Colour", "Music folders", "Repeat", "Shuffle", "Vinyl audio", "Crackle", "Click sounds", "Leveling", "Visualizer", "Online lyrics", "Rescan"]
+            ["Colour", "Picture", "Music folders", "Repeat", "Shuffle", "Vinyl audio", "Crackle", "Click sounds", "Leveling", "Visualizer", "Online lyrics", "Rescan"]
         );
     }
 }
