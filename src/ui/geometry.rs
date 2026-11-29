@@ -17,6 +17,14 @@ pub const LIB_H: f32 = 374.0;
 pub const MARGIN: f32 = 24.0;
 pub const BODY_RADIUS: f32 = 30.0;
 
+/// The whole player is drawn this much bigger than the sizes here (the spec's 1x was small on a 1080p screen).
+pub const SCALE: f32 = 1.5;
+
+/// A size in the compositor's pixels, for Hyprland and for pictures drawn at full sharpness.
+pub fn screen_px((w, h): (f32, f32)) -> (u32, u32) {
+    ((w * SCALE).round() as u32, (h * SCALE).round() as u32)
+}
+
 pub fn pocket_window() -> (f32, f32) {
     (BODY_W + 2.0 * MARGIN, BODY_H + 2.0 * MARGIN)
 }
@@ -83,6 +91,12 @@ pub fn drags_window(p: Point, expanded: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_is_drawn_one_and_a_half_times_the_spec() {
+        assert_eq!(screen_px(pocket_window()), (408, 681));
+        assert_eq!(screen_px(expanded_window()), (1092, 681));
+    }
 
     #[test]
     fn window_sizes() {

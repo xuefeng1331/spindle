@@ -185,15 +185,17 @@ const VOLUME_SHOWN: Duration = Duration::from_millis(1200);
 pub fn run() -> iced::Result {
     let expanded = load::<ResumeState>(&Paths::new().state.join("state.toml")).expanded;
     let (w, h) = if expanded { geometry::expanded_window() } else { geometry::pocket_window() };
+    let (pw, ph) = geometry::screen_px((w, h));
     // the user's float-new-windows rule sizes every new window: take our size back once we're mapped
     std::thread::spawn(move || {
-        if let Err(e) = hypr::fit_when_mapped(w as u32, h as u32) {
+        if let Err(e) = hypr::fit_when_mapped(pw, ph) {
             eprintln!("spindle: can't size the window: {e}");
         }
     });
     iced::application(boot, update, view)
         .title("Spindle")
         .antialiasing(true)
+        .scale_factor(|_| geometry::SCALE)
         .window(window::Settings {
             size: Size::new(w, h),
             transparent: true,
@@ -343,7 +345,8 @@ impl App {
             self.show_playing();
         }
         let (w, h) = if self.expanded { geometry::expanded_window() } else { geometry::pocket_window() };
-        if let Err(e) = hypr::regrow(w as u32, h as u32) {
+        let (pw, ph) = geometry::screen_px((w, h));
+        if let Err(e) = hypr::regrow(pw, ph) {
             eprintln!("spindle: can't resize the window: {e}");
         }
         window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))

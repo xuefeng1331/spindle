@@ -70,9 +70,14 @@ pub struct Pictures {
     pub sheen: Handle,
 }
 
+/// The record's pictures in pixels.
+fn picture_px() -> u32 {
+    (g::RECORD * g::SCALE).round() as u32
+}
+
 impl Pictures {
     pub fn new() -> Pictures {
-        let px = g::RECORD as u32;
+        let px = picture_px();
         Pictures { grooves: handle(label::render_grooves(px)), sheen: handle(label::render_sheen(px)) }
     }
 }
@@ -81,9 +86,9 @@ pub fn handle(img: ::image::RgbaImage) -> Handle {
     Handle::from_rgba(img.width(), img.height(), img.into_raw())
 }
 
-/// The label's size in pixels: twice its 45.76 px on screen, so turning it samples a sharper picture.
+/// The label's size in pixels: twice its size on screen, so turning it samples a sharper picture.
 pub fn label_px() -> u32 {
-    (g::RECORD * g::LABEL_FRAC * 2.0).round() as u32
+    (g::RECORD * g::LABEL_FRAC * 2.0 * g::SCALE).round() as u32
 }
 
 /// The record placed on the now-playing screen: grooves, the label turned to `angle`, the fixed sheen, and a pad
@@ -202,6 +207,13 @@ impl canvas::Program<Message> for Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_are_drawn_at_screen_size() {
+        // the label: twice its on-screen size (45.76 px at 1x, 68.64 at 1.5x) so turning it stays sharp
+        assert_eq!(label_px(), 137);
+        assert_eq!(picture_px(), 156, "the grooves and sheen: one picture pixel per screen pixel");
+    }
     use std::f64::consts::{PI, TAU};
 
     #[test]
