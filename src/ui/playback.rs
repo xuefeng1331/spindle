@@ -104,10 +104,14 @@ impl App {
 
     /// The songs a source plays, in order, and the source itself. Without one: the song's own folder.
     fn source_items(&self, source: Option<&QueueSource>, song: usize) -> (Vec<usize>, QueueSource) {
-        if let Some(QueueSource::Folder(p)) = source
-            && let Some(f) = self.library.folders.iter().find(|f| &f.path == p && f.tracks.contains(&song))
-        {
-            return (f.tracks.clone(), QueueSource::Folder(f.path.clone()));
+        match source {
+            Some(QueueSource::All) => return ((0..self.library.tracks.len()).collect(), QueueSource::All),
+            Some(QueueSource::Folder(p)) => {
+                if let Some(f) = self.library.folders.iter().find(|f| &f.path == p && f.tracks.contains(&song)) {
+                    return (f.tracks.clone(), QueueSource::Folder(f.path.clone()));
+                }
+            }
+            _ => {}
         }
         // playlists (Task 21) and vanished folders fall back to the song's folder
         let f = &self.library.folders[self.library.tracks[song].folder];
@@ -118,7 +122,9 @@ impl App {
         let (items, source) = self.source_items(source, song);
         let start = items.iter().position(|&t| t == song).unwrap_or(0);
         let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-        let mut q = Queue::new(items, start, self.resume.shuffle, self.resume.repeat, seed);
+        // "Shuffle all" is shuffled whatever the Shuffle setting says
+        let shuffle = self.resume.shuffle || source == QueueSource::All;
+        let mut q = Queue::new(items, start, shuffle, self.resume.repeat, seed);
         for &dead in &self.unplayable {
             q.remove_unplayable(dead);
         }
@@ -130,6 +136,16 @@ impl App {
     pub(super) fn play(&mut self, song: usize, source: Option<&QueueSource>) -> Task<Message> {
         self.make_queue(song, source);
         self.load(song, 0.0, true)
+    }
+
+    /// Every song, shuffled, starting anywhere.
+    pub(super) fn shuffle_all(&mut self) -> Task<Message> {
+        let n = self.library.tracks.len();
+        if n == 0 {
+            return Task::none();
+        }
+        let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize);
+        self.play(seed % n, Some(&QueueSource::All))
     }
 
     /// On launch: the song, place and queue from last time, loaded paused.
@@ -180,7 +196,7 @@ impl App {
         Task::none()
     }
 
-    fn preload_next(&self) {
+    pub(super) fn preload_next(&self) {
         let next = self.queue.as_ref().and_then(Queue::peek_next);
         self.send(Command::SetNext { path: next.map(|i| self.library.tracks[i].path.clone()), gain_db: next.map_or(0.0, |i| self.gain(i)) });
     }
@@ -273,17 +289,24 @@ impl App {
         let now_path = self.now.map(|i| self.library.tracks[i].path.clone());
         self.library = lib;
         self.unplayable.clear();
-        self.now = now_path.and_then(|p| self.index_of(&p));
-        let resumed = match self.now {
-            Some(song) => {
+        self.now = now_path.as_ref().and_then(|p| self.index_of(p));
+        let resumed = match (now_path, self.now) {
+            (_, Some(song)) => {
                 let source = self.resume.source.clone();
                 self.make_queue(song, source.as_ref());
                 self.preload_next();
                 Task::none()
             }
             // nothing loaded yet (no cache at launch): resume now that the songs are known
-            None => self.resume_playback(),
+            (None, None) => self.resume_playback(),
+            // the playing song left the library (another music folder, or deleted): stop it rather than play on unseen
+            (Some(_), None) => {
+                self.send(Command::Pause);
+                self.queue = None;
+                Task::none()
+            }
         };
+        let resumed = Task::batch([resumed, self.fit_titles()]);
         if self.library.tracks.iter().all(|t| t.loudness.is_some()) {
             return resumed;
         }
@@ -300,6 +323,26 @@ impl App {
             Message::Analysed,
         );
         Task::batch([resumed, analyse])
+    }
+
+    /// Song titles and folder names cut to fit a pocket list row, made off the UI thread (the first pays for the font scan).
+    pub(super) fn fit_titles(&self) -> Task<Message> {
+        // bold, the widest a row's name is drawn, in the row less its padding and the length or count beside it
+        const FIT_W: f32 = 128.0;
+        let names: Vec<(PathBuf, String)> = self
+            .library
+            .tracks
+            .iter()
+            .map(|t| (t.path.clone(), t.title.clone()))
+            .chain(self.library.folders.iter().map(|f| (f.path.clone(), f.name.clone())))
+            .collect();
+        if names.is_empty() {
+            return Task::none();
+        }
+        Task::perform(
+            async move { Parcel::new(names.into_iter().map(|(p, n)| (p, label::fit_line(&n, 12.0, 700, FIT_W))).collect()) },
+            Message::Fitted,
+        )
     }
 
     /// Loudness measured in the background: future loads level with it; the playing song keeps its gain.

@@ -1,0 +1,261 @@
+//! The pocket Settings list: its rows and how Select changes each.
+use super::{App, Message, geometry as g, label, record};
+use crate::audio::engine::Command;
+use crate::config::{Repeat, save};
+use crate::palette::{Colourway, SCREEN_TEXT};
+use iced::widget::{column, container, text, text_input};
+use iced::{Color, Element, Length, Padding, Task, font};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// The typed music folder's field.
+pub const ROOT_INPUT: &str = "music-root";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Colour,
+    MusicFolder,
+    Repeat,
+    Shuffle,
+    VinylAudio,
+    Crackle,
+    ClickSounds,
+    Leveling,
+    Visualizer,
+    OnlineLyrics,
+    Rescan,
+}
+
+pub const ROWS: [Row; 11] = [
+    Row::Colour,
+    Row::MusicFolder,
+    Row::Repeat,
+    Row::Shuffle,
+    Row::VinylAudio,
+    Row::Crackle,
+    Row::ClickSounds,
+    Row::Leveling,
+    Row::Visualizer,
+    Row::OnlineLyrics,
+    Row::Rescan,
+];
+
+impl Row {
+    pub fn label(self) -> &'static str {
+        match self {
+            Row::Colour => "Colour",
+            Row::MusicFolder => "Music folder",
+            Row::Repeat => "Repeat",
+            Row::Shuffle => "Shuffle",
+            Row::VinylAudio => "Vinyl audio",
+            Row::Crackle => "Crackle",
+            Row::ClickSounds => "Click sounds",
+            Row::Leveling => "Leveling",
+            Row::Visualizer => "Visualizer",
+            Row::OnlineLyrics => "Online lyrics",
+            Row::Rescan => "Rescan",
+        }
+    }
+}
+
+pub fn next_repeat(r: Repeat) -> Repeat {
+    match r {
+        Repeat::Off => Repeat::All,
+        Repeat::All => Repeat::One,
+        Repeat::One => Repeat::Off,
+    }
+}
+
+pub fn repeat_name(r: Repeat) -> &'static str {
+    match r {
+        Repeat::Off => "Off",
+        Repeat::All => "All",
+        Repeat::One => "One",
+    }
+}
+
+pub fn next_colourway(c: Colourway) -> Colourway {
+    let i = Colourway::ALL.iter().position(|&x| x == c).unwrap_or(0);
+    Colourway::ALL[(i + 1) % Colourway::ALL.len()]
+}
+
+pub fn on_off(b: bool) -> &'static str {
+    if b { "On" } else { "Off" }
+}
+
+/// A path cut from the left to about `max` characters, so its last folders show.
+pub fn tail(path: &str, max: usize) -> String {
+    let n = path.chars().count();
+    if n <= max { path.to_string() } else { format!("…{}", path.chars().skip(n + 1 - max).collect::<String>()) }
+}
+
+impl App {
+    pub(super) fn save_settings(&self) {
+        if let Err(e) = save(&self.paths.config.join("config.toml"), &self.settings) {
+            eprintln!("spindle: can't save the settings: {e}");
+        }
+    }
+
+    pub(super) fn setting_value(&self, row: Row) -> String {
+        let s = &self.settings;
+        match row {
+            Row::Colour => s.colourway.name().into(),
+            Row::MusicFolder => tail(&super::home_relative(&s.music_root), 14),
+            Row::Repeat => repeat_name(self.resume.repeat).into(),
+            Row::Shuffle => on_off(self.resume.shuffle).into(),
+            Row::VinylAudio => on_off(s.vinyl_audio).into(),
+            Row::Crackle => on_off(s.crackle).into(),
+            Row::ClickSounds => on_off(s.clicks).into(),
+            Row::Leveling => on_off(s.leveling).into(),
+            Row::Visualizer => on_off(s.visualizer).into(),
+            Row::OnlineLyrics => on_off(s.online_lyrics).into(),
+            Row::Rescan if self.scanning => "Scanning…".into(),
+            Row::Rescan => format!("{} songs", self.library.tracks.len()),
+        }
+    }
+
+    /// Select on a Settings row: cycle or toggle it, and save at once.
+    pub(super) fn apply_setting(&mut self, row: Row) -> Task<Message> {
+        let s = &mut self.settings;
+        match row {
+            Row::Colour => {
+                s.colourway = next_colourway(s.colourway);
+                self.blank = record::handle(label::render_printed("", None, &s.colourway.palette(), record::label_px()));
+                self.save_settings();
+                return self.now.map_or_else(Task::none, |i| self.label_for(i));
+            }
+            Row::MusicFolder => return pick_folder(),
+            Row::Repeat | Row::Shuffle => {
+                if row == Row::Repeat {
+                    self.resume.repeat = next_repeat(self.resume.repeat);
+                } else {
+                    self.resume.shuffle = !self.resume.shuffle;
+                }
+                if let Some(q) = self.queue.as_mut() {
+                    q.set_repeat(self.resume.repeat);
+                    q.set_shuffle(self.resume.shuffle);
+                }
+                self.preload_next();
+                self.save_resume();
+                return Task::none();
+            }
+            Row::Rescan => return self.start_rescan(),
+            Row::VinylAudio => s.vinyl_audio = !s.vinyl_audio,
+            Row::Crackle => s.crackle = !s.crackle,
+            Row::ClickSounds => s.clicks = !s.clicks,
+            // leveling applies from the next song loaded
+            Row::Leveling => s.leveling = !s.leveling,
+            Row::Visualizer => s.visualizer = !s.visualizer,
+            Row::OnlineLyrics => s.online_lyrics = !s.online_lyrics,
+        }
+        self.send(Command::Fx { vinyl: self.settings.vinyl_audio, crackle: self.settings.crackle, clicks: self.settings.clicks });
+        self.save_settings();
+        Task::none()
+    }
+
+    pub(super) fn start_rescan(&mut self) -> Task<Message> {
+        if self.scanning {
+            return Task::none();
+        }
+        self.scanning = true;
+        self.rescan()
+    }
+
+    pub(super) fn set_root(&mut self, root: PathBuf) -> Task<Message> {
+        self.settings.music_root = root;
+        self.save_settings();
+        self.scanning = false; // a scan of the old folder may still be running; its result is replaced by this one
+        self.start_rescan()
+    }
+
+    /// Enter in the typed music folder: take it if it is a folder, else say why not.
+    pub(super) fn submit_root(&mut self) -> Task<Message> {
+        let Some(typed) = self.root_input.clone() else { return Task::none() };
+        let t = typed.trim();
+        let path = match t.strip_prefix("~/") {
+            Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
+            None if t == "~" => dirs::home_dir().unwrap_or_default(),
+            None => PathBuf::from(t),
+        };
+        if !path.is_dir() {
+            self.root_error = Some(format!("{t} isn't a folder."));
+            return Task::none();
+        }
+        self.root_input = None;
+        self.root_error = None;
+        self.set_root(path)
+    }
+
+    /// The music folder typed by hand: the field, and a hint or what went wrong.
+    pub(super) fn root_view(&self) -> Element<'_, Message> {
+        let panel = g::screen(self.expanded);
+        let typed = self.root_input.as_deref().unwrap_or_default();
+        let note = self.root_error.clone().unwrap_or_else(|| "Enter saves. Esc cancels.".into());
+        let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
+        let content = column![
+            text("Music folder").size(12).font(semibold),
+            text_input("~/Music", typed).id(ROOT_INPUT).on_input(Message::RootTyped).on_submit(Message::RootSubmitted).size(12).padding(5),
+            text(note).size(10.5).color(Color { a: 0.65, ..SCREEN_TEXT }),
+        ]
+        .spacing(8)
+        .padding(10)
+        .width(Length::Fixed(panel.width - 16.0));
+        container(content).padding(Padding { top: panel.y + 8.0 + 30.0, left: panel.x + 8.0, ..Padding::ZERO }).into()
+    }
+}
+
+/// Opens the desktop's folder chooser (xdg-desktop-portal).
+fn pick_folder() -> Task<Message> {
+    Task::perform(
+        async {
+            let asked = Instant::now();
+            let picked = rfd::AsyncFileDialog::new().set_title("Music folder").pick_folder().await.map(|h| h.path().to_path_buf());
+            // shortcut: rfd says None both for "cancelled" and "no chooser could open"; a None within half a second means
+            // nobody saw a chooser. Upgrade if rfd ever reports portal errors.
+            (picked, asked.elapsed() < Duration::from_millis(500))
+        },
+        |(p, quick)| Message::FolderPicked(p, quick),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Repeat;
+    use crate::palette::Colourway;
+
+    #[test]
+    fn repeat_cycles_off_all_one() {
+        assert_eq!(next_repeat(Repeat::Off), Repeat::All);
+        assert_eq!(next_repeat(Repeat::All), Repeat::One);
+        assert_eq!(next_repeat(Repeat::One), Repeat::Off);
+    }
+
+    #[test]
+    fn colour_cycles_through_all_eight() {
+        let mut c = Colourway::QuartzWhite;
+        let mut seen = vec![c];
+        for _ in 0..7 {
+            c = next_colourway(c);
+            seen.push(c);
+        }
+        assert_eq!(seen, Colourway::ALL);
+        assert_eq!(next_colourway(c), Colourway::QuartzWhite);
+    }
+
+    #[test]
+    fn long_paths_keep_their_end() {
+        assert_eq!(tail("~/Music", 14), "~/Music");
+        assert_eq!(tail("/mnt/data/media/Music", 10), "…dia/Music");
+        assert_eq!(tail("/mnt/data/media/Music", 10).chars().count(), 10);
+    }
+
+    #[test]
+    fn rows_in_spec_order() {
+        let labels: Vec<_> = ROWS.iter().map(|r| r.label()).collect();
+        assert_eq!(
+            labels,
+            ["Colour", "Music folder", "Repeat", "Shuffle", "Vinyl audio", "Crackle", "Click sounds", "Leveling", "Visualizer", "Online lyrics", "Rescan"]
+        );
+    }
+}

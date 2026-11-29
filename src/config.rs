@@ -48,6 +48,8 @@ pub enum Repeat {
 pub enum QueueSource {
     Folder(PathBuf),
     Playlist(String),
+    /// "Shuffle all": every song.
+    All,
 }
 
 /// Where playback was when Spindle quit.
