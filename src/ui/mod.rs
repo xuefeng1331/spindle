@@ -1,4 +1,5 @@
 //! The window: an iced application drawing the aluminium body, the record, the screen and the wheel.
+mod ask;
 pub mod body;
 mod cut;
 mod draw;
@@ -79,9 +80,9 @@ pub struct App {
     /// Where the "Add to playlist" list goes back to.
     picker_from: PocketScreen,
     /// Shift+Delete asked to delete this playlist: Enter confirms, anything else keeps it.
-    confirm_delete: Option<usize>,
     /// Selecting a music folder asked to remove it: selecting again does, Back keeps it.
-    removing: Option<settings::Removing>,
+    /// A question in a card (remove a folder, delete a playlist), waiting for its answer.
+    asking: Option<ask::Asking>,
     /// None when no audio output could be opened: the player still opens, silent.
     engine: Option<Engine>,
     /// The engine's state, read at every message.
@@ -156,8 +157,8 @@ pub enum Message {
     Fitted(Parcel<HashMap<PathBuf, (String, String)>>),
     /// The folder chooser closed: the folder, and whether it closed too quickly to have been shown.
     FolderPicked(Option<PathBuf>, bool),
-    /// Remove (true) or keep the music folder being asked about.
-    FolderAnswer(bool),
+    /// The card's answer: do it (true), or keep things as they are.
+    Answer(bool),
     RootTyped(String),
     RootSubmitted,
     /// The library search changed.
@@ -291,8 +292,7 @@ fn new_app(
         lib_playlist: None,
         naming: None,
         picker_from: PocketScreen::NowPlaying,
-        confirm_delete: None,
-        removing: None,
+        asking: None,
         engine,
         snap: None,
         queue: None,
@@ -380,24 +380,8 @@ impl App {
             self.naming = None;
             return Task::none();
         }
-        if let Some(p) = self.confirm_delete.take() {
-            // only Enter deletes; any other key keeps the playlist
-            if a == Action::Select {
-                self.delete_playlist(p);
-            }
-            return Task::none();
-        }
-        // the question over the music folders takes the moving keys, Enter and Back; the rest (play, volume) still work
-        if let Some(r) = self.removing {
-            match a {
-                Action::Up | Action::SeekBack5 | Action::Down | Action::SeekFwd5 => {
-                    self.choose_folder(matches!(a, Action::Up | Action::SeekBack5));
-                    return Task::none();
-                }
-                Action::Select => return self.answer_folder(r.remove),
-                Action::Back => return self.answer_folder(false),
-                _ => {}
-            }
+        if let Some(done) = self.ask_key(a) {
+            return done;
         }
         match a {
             Action::AddToPlaylist => {
@@ -414,7 +398,11 @@ impl App {
                     return self.start_naming(Some(p), None);
                 }
             }
-            Action::DeletePlaylist => self.confirm_delete = self.current_playlist().map(|(p, _)| p),
+            Action::DeletePlaylist => {
+                if let Some((p, _)) = self.current_playlist() {
+                    self.ask(ask::Question::DeletePlaylist(p));
+                }
+            }
             _ => {}
         }
         match a {
@@ -467,6 +455,13 @@ impl App {
 
     fn press(&mut self, b: WheelButton) -> Task<Message> {
         self.send(Command::Clack);
+        if let Some(q) = self.asking {
+            match b {
+                WheelButton::Centre => return self.answer(q.yes),
+                WheelButton::Menu => return self.answer(false),
+                _ => {}
+            }
+        }
         match b {
             WheelButton::PlayPause => self.play_pause(),
             WheelButton::Centre if self.lib_has_keys() => self.act(Action::Select),
@@ -593,8 +588,8 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         Message::Drag => return window::latest().and_then(window::drag),
         Message::Wheel(n) => {
             // on the now-playing screen the wheel is the volume knob, clockwise louder; in lists it moves the selection
-            if app.removing.is_some() {
-                app.choose_folder(n < 0); // anticlockwise to "Remove" on the left
+            if app.asking.is_some() {
+                app.choose(n < 0); // anticlockwise to the doing button on the left
             } else if app.lib_has_keys() {
                 app.lib_move(n);
             } else if app.screen == PocketScreen::NowPlaying {
@@ -650,7 +645,7 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::FolderPicked(Some(p), _) => return app.add_folder(p),
-        Message::FolderAnswer(remove) => return app.answer_folder(remove),
+        Message::Answer(yes) => return app.answer(yes),
         // no chooser appeared (no portal): ask for the path instead
         Message::FolderPicked(None, true) => return app.type_folder(),
         Message::FolderPicked(None, false) => {}

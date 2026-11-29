@@ -61,7 +61,7 @@ Grab the record and turn it to scrub. The click wheel scrolls with the mouse whe
 | a | Add the song to a playlist |
 | Shift+↑ / Shift+↓ | Move a playlist's song up / down |
 | Delete | Remove the song from the playlist |
-| Shift+Delete | Delete the playlist (asks first) |
+| Shift+Delete | Delete the playlist (a card asks Delete or Keep, by wheel, keys or mouse) |
 | F2 | Rename the playlist |
 
 Settings (on the pocket menu): colourway, music folders (add with the folder chooser or a typed path; select one to remove it: a card asks Remove or Keep, by wheel, keys or mouse), repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.

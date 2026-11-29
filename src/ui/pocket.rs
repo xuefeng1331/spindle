@@ -1,5 +1,6 @@
 //! The pocket player's screen when it isn't showing the record: the ≡ menu and the lists browsed with the wheel.
 use super::keys::Action;
+use super::ask::Question;
 use super::{App, Message, geometry as g, nowplaying, settings};
 use crate::config::QueueSource;
 use crate::palette::SCREEN_TEXT;
@@ -176,22 +177,20 @@ impl App {
         self.move_cursor(0); // the list may have changed since it was last open
     }
 
-    /// ≡ or Back: closes the typed music folder first, otherwise goes up a level.
     /// Shows another screen, sliding in from the side its level is on.
     pub(super) fn push(&mut self, to: PocketScreen) {
         let dir = push_dir(self.screen, to);
         if dir != 0.0 {
             self.pushed = Some((std::time::Instant::now(), dir));
         }
-        self.removing = None;
+        self.asking = None;
         self.screen = to;
     }
 
+    /// ≡ or Back: closes the typed music folder first, otherwise goes up a level.
     pub(super) fn back(&mut self) {
         if self.root_input.take().is_some() {
             self.root_error = None;
-        } else if self.removing.take().is_some() {
-            // kept
         } else if matches!(self.screen, PocketScreen::AddTo(_)) {
             self.close_picker();
         } else {
@@ -235,10 +234,8 @@ impl App {
             PocketScreen::Settings => self.apply_setting(settings::ROWS[sel]),
             PocketScreen::MusicFolders => {
                 let n = self.settings.music_folders.len();
-                if let Some(r) = self.removing {
-                    self.answer_folder(r.remove)
-                } else if sel < n {
-                    self.removing = Some(settings::Removing { folder: sel, remove: false });
+                if sel < n {
+                    self.ask(Question::RemoveFolder(sel));
                     Task::none()
                 } else if sel == n {
                     settings::pick_folder()
@@ -321,7 +318,6 @@ impl App {
                 };
                 list(self.playlists.len() + 1, row, cursor, accent, String::new())
             }
-            PocketScreen::Playlist(p) if self.confirm_delete == Some(p) => list(0, |_| new_row(), cursor, accent, delete_question(&self.playlists[p].name)),
             PocketScreen::Playlist(pi) => {
                 let (p, songs) = (&self.playlists[pi], &self.playlist_songs[pi]);
                 let row = |i: usize| {
@@ -333,7 +329,8 @@ impl App {
                     };
                     Row { text: self.entry_title(p, i, n, false), value, strong: n.is_some() && self.now == n }
                 };
-                list(songs.len(), row, cursor, accent, "No songs yet.\nPress a on a song to add it here.".into())
+                let rows = list(songs.len(), row, cursor, accent, "No songs yet.\nPress a on a song to add it here.".into());
+                self.with_card(rows, Question::DeletePlaylist(pi), accent)
             }
             PocketScreen::MusicFolders if self.root_input.is_some() => self.root_view(),
             PocketScreen::MusicFolders => {
@@ -348,20 +345,24 @@ impl App {
                     None => Row { text: "+ Type a path".into(), value: String::new(), strong: false },
                 };
                 let rows = list(folders.len() + 2, row, cursor, accent, String::new());
-                match self.removing.and_then(|r| Some((folders.get(r.folder)?, r.remove))) {
-                    Some((f, remove)) => iced::widget::stack![rows, settings::remove_view(f, remove, accent)].into(),
-                    None => rows,
+                match self.asking.map(|q| q.what) {
+                    Some(q @ Question::RemoveFolder(_)) => self.with_card(rows, q, accent),
+                    _ => rows,
                 }
             }
             PocketScreen::NowPlaying => Space::new().into(),
         }
     }
+
+    /// `rows` with the question's card over the screen, when it is about `what`.
+    fn with_card<'a>(&self, rows: Element<'a, Message>, what: Question, accent: Color) -> Element<'a, Message> {
+        let Some(card) = self.ask_card(what, accent) else { return rows };
+        let panel = g::screen();
+        let card = container(card).width(Length::Fixed(panel.width - 16.0)).height(Length::Fixed(panel.height - 16.0));
+        iced::widget::stack![rows, container(card).padding(Padding { top: panel.y + 8.0, left: panel.x + 8.0, ..Padding::ZERO })].into()
+    }
 }
 
-/// Shift+Delete's question, shown in place of the playlist.
-pub fn delete_question(name: &str) -> String {
-    format!("Delete “{name}”?\nEnter deletes it. Any other key keeps it.")
-}
 
 #[cfg(test)]
 mod tests {

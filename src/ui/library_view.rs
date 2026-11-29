@@ -245,9 +245,7 @@ impl App {
         }
         let len = self.lib_len();
         let c = self.lib_cursor;
-        let body: Element<'_, Message> = if let Some(p) = self.confirm_delete.filter(|&p| self.lib_playlist_shown() == Some(p)) {
-            container(text(super::pocket::delete_question(&self.playlists[p].name)).size(12).color(ink(0.8)).center()).center(Length::Fill).padding(12).into()
-        } else if len == 0 {
+        let body: Element<'_, Message> = if len == 0 {
             let msg = if self.lib_playlist_shown().is_some() {
                 "No songs yet.\nPress a on a song, or right-click it, to add it here.".to_string()
             } else if self.query.is_empty() {
@@ -262,15 +260,17 @@ impl App {
             column((c.top..end).map(|i| self.song_row(i, self.lib_entry(i).flatten(), i == c.sel, accent))).into()
         };
         let list = container(body).width(Length::Fill).height(Length::Fill).clip(true);
-        mouse_area(list)
-            .on_scroll(|d| {
-                // scrolling down shows the rows further down
-                Message::LibScroll(match d {
-                    ScrollDelta::Lines { y, .. } => -y * ROW_H,
-                    ScrollDelta::Pixels { y, .. } => -y,
-                })
+        let list = mouse_area(list).on_scroll(|d| {
+            // scrolling down shows the rows further down
+            Message::LibScroll(match d {
+                ScrollDelta::Lines { y, .. } => -y * ROW_H,
+                ScrollDelta::Pixels { y, .. } => -y,
             })
-            .into()
+        });
+        match self.lib_playlist_shown().and_then(|p| self.ask_card(super::ask::Question::DeletePlaylist(p), accent)) {
+            Some(card) => iced::widget::stack![list, card].into(),
+            None => list.into(),
+        }
     }
 
     /// Row `i`: song `n`, or a playlist entry whose file isn't in the library.

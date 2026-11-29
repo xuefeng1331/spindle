@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn music_folders_are_added_once_and_removed_after_asking() {
-        use super::super::{Message, PocketScreen, keys::Action, settings::{Removing, Row}, update, wheel::WheelButton};
+        use super::super::{Message, PocketScreen, keys::Action, ask::{Asking, Question}, settings::Row, update, wheel::WheelButton};
         let (mut app, music) = app_with("folders", |_| ResumeState::default());
         let first = app.settings.music_folders[0].clone();
         let other = first.parent().unwrap().join("other");
@@ -545,21 +545,21 @@ mod tests {
         assert_eq!(app.screen, PocketScreen::MusicFolders);
         app.set_sel(1);
         let _ = app.act(Action::Select);
-        assert_eq!(app.removing, Some(Removing { folder: 1, remove: false }), "selecting a folder only asks, Keep first");
+        assert_eq!(app.asking, Some(Asking { what: Question::RemoveFolder(1), yes: false }), "selecting a folder only asks, Keep first");
         let _ = app.act(Action::Select);
-        assert_eq!((app.settings.music_folders.len(), app.removing), (2, None), "Enter on Keep keeps it");
+        assert_eq!((app.settings.music_folders.len(), app.asking), (2, None), "Enter on Keep keeps it");
         let _ = app.act(Action::Select);
         let _ = app.act(Action::Back);
-        assert_eq!((app.settings.music_folders.len(), app.removing, app.screen), (2, None, PocketScreen::MusicFolders), "Back keeps it, and stays");
+        assert_eq!((app.settings.music_folders.len(), app.asking, app.screen), (2, None, PocketScreen::MusicFolders), "Back keeps it, and stays");
         let _ = app.act(Action::Select);
         let _ = update(&mut app, Message::Wheel(-1));
-        assert_eq!(app.removing.map(|r| r.remove), Some(true), "the wheel turns to Remove");
+        assert_eq!(app.asking.map(|q| q.yes), Some(true), "the wheel turns to Remove");
         let _ = update(&mut app, Message::Wheel(1));
-        assert_eq!(app.removing.map(|r| r.remove), Some(false), "and back to Keep");
+        assert_eq!(app.asking.map(|q| q.yes), Some(false), "and back to Keep");
         let _ = app.act(Action::SeekBack5);
-        assert_eq!(app.removing.map(|r| r.remove), Some(true), "← picks Remove");
+        assert_eq!(app.asking.map(|q| q.yes), Some(true), "← picks Remove");
         let _ = app.press(WheelButton::Centre);
-        assert_eq!((app.settings.music_folders.clone(), app.removing), (vec![first.clone()], None), "the centre button answers");
+        assert_eq!((app.settings.music_folders.clone(), app.asking), (vec![first.clone()], None), "the centre button answers");
 
         app.set_sel(2); // after "+ Add folder": type a path
         let _ = app.act(Action::Select);
@@ -569,8 +569,38 @@ mod tests {
         assert_eq!((app.settings.music_folders.len(), app.root_input.as_ref()), (2, None), "a typed folder is added too");
         app.set_sel(1);
         let _ = app.act(Action::Select);
-        let _ = update(&mut app, Message::FolderAnswer(true));
+        let _ = update(&mut app, Message::Answer(true));
         assert_eq!(app.settings.music_folders, [first.clone()], "clicking Remove removes it");
+        let _ = music;
+    }
+
+    #[test]
+    fn deleting_a_playlist_asks_in_a_card_first() {
+        use super::super::{Message, PocketScreen, ask::{Asking, Question}, keys::Action, update, wheel::WheelButton};
+        let (mut app, music) = app_with("delete-playlist", |_| ResumeState::default());
+        for name in ["chill", "road"] {
+            crate::playlist::create(&app.playlist_dir(), name).unwrap();
+        }
+        app.reload_playlists();
+        let names = |app: &App| app.playlists.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        app.screen = PocketScreen::Playlist(0);
+        let _ = app.act(Action::DeletePlaylist);
+        assert_eq!(app.asking, Some(Asking { what: Question::DeletePlaylist(0), yes: false }), "Shift+Delete asks, Keep first");
+        let _ = app.act(Action::Select);
+        assert_eq!((names(&app).len(), app.asking), (2, None), "Enter on Keep keeps it");
+        let _ = app.act(Action::DeletePlaylist);
+        let _ = app.act(Action::Remove);
+        assert!(app.asking.is_some(), "other keys wait for the answer");
+        let _ = app.press(WheelButton::Menu);
+        assert_eq!((names(&app).len(), app.asking, app.screen), (2, None, PocketScreen::Playlist(0)), "≡ keeps it");
+        let _ = app.act(Action::DeletePlaylist);
+        let _ = update(&mut app, Message::Wheel(-1));
+        let _ = app.press(WheelButton::Centre);
+        assert_eq!((names(&app), app.asking, app.now), (vec!["road".to_string()], None, None), "the centre button deletes it and plays nothing");
+        app.screen = PocketScreen::Playlist(0);
+        let _ = app.act(Action::DeletePlaylist);
+        let _ = update(&mut app, Message::Answer(true));
+        assert!(names(&app).is_empty(), "clicking Delete deletes it");
         let _ = music;
     }
 

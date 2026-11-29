@@ -21,7 +21,7 @@ pub struct Naming {
 }
 
 impl App {
-    fn playlist_dir(&self) -> PathBuf {
+    pub(super) fn playlist_dir(&self) -> PathBuf {
         self.paths.data.join("playlists")
     }
 
