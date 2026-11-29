@@ -65,6 +65,12 @@ impl Queue {
         self.current()
     }
 
+    /// Back to the first playable song (Play after the queue ended).
+    pub fn restart(&mut self) -> Option<usize> {
+        self.pos = (0..self.order.len()).find(|&i| self.alive(i))?;
+        self.current()
+    }
+
     /// The ⏮ button: the previous playable song; at the start it stays put.
     pub fn prev(&mut self) -> Option<usize> {
         if let Some(p) = (0..self.pos).rev().find(|&i| self.alive(i)) {
@@ -121,6 +127,18 @@ mod tests {
 
     fn drain(q: &mut Queue) -> Vec<usize> {
         std::iter::from_fn(|| q.advance()).take(20).collect()
+    }
+
+    #[test]
+    fn restart_goes_to_the_first_playable_song() {
+        let mut q = q(3, 0, false, Repeat::Off);
+        drain(&mut q);
+        q.remove_unplayable(10);
+        assert_eq!(q.restart(), Some(11));
+        assert_eq!(q.peek_next(), Some(12));
+        q.remove_unplayable(11);
+        q.remove_unplayable(12);
+        assert_eq!(q.restart(), None, "nothing left to play");
     }
 
     #[test]

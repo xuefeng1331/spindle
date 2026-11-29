@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub starved_frames: u64,
     pub late_callbacks: u64,
     pub worst_callback_us: u32,
+    /// The last song played to its end with nothing after it.
+    pub ended: bool,
 }
 
 /// Called by the output when the device fails; the engine then rebuilds it.
@@ -114,6 +116,7 @@ impl Engine {
             starved_frames: s.starved_frames.load(Ordering::Relaxed),
             late_callbacks: s.late_callbacks.load(Ordering::Relaxed),
             worst_callback_us: s.worst_callback_us.load(Ordering::Relaxed),
+            ended: s.ended.load(Ordering::Relaxed),
         }
     }
 }
@@ -408,7 +411,7 @@ impl<S: Output, F: FnMut(Mixer, Lost) -> anyhow::Result<S>> Control<S, F> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::{Duration, Instant};
@@ -455,11 +458,11 @@ mod tests {
         }
     }
 
-    fn fixture(name: &str) -> PathBuf {
+    pub(crate) fn fixture(name: &str) -> PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
     }
 
-    fn engine() -> (Engine, Arc<AtomicUsize>, LostSlot, Arc<AtomicBool>) {
+    pub(crate) fn engine() -> (Engine, Arc<AtomicUsize>, LostSlot, Arc<AtomicBool>) {
         let (opens, lost, running) = (Arc::new(AtomicUsize::new(0)), LostSlot::default(), Arc::new(AtomicBool::new(false)));
         (Engine::start_with(fake(opens.clone(), lost.clone(), running.clone())).unwrap(), opens, lost, running)
     }

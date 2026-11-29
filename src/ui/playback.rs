@@ -99,6 +99,7 @@ impl App {
     pub(super) fn load(&mut self, i: usize, start_secs: f64, play: bool) -> Task<Message> {
         self.send(Command::Load { path: self.library.tracks[i].path.clone(), start_secs, gain_db: self.gain(i), play });
         self.now = Some(i);
+        self.load_play = play;
         self.busy();
         self.song_changed(i)
     }
@@ -211,9 +212,22 @@ impl App {
                 None => Task::none(),
             };
         }
+        if !self.playing() && self.at_queue_end() {
+            // the queue played out (or was left at its end last time): Play starts it again
+            if let Some(first) = self.queue.as_mut().and_then(Queue::restart) {
+                return self.load(first, 0.0, true);
+            }
+        }
         self.send(if self.playing() { Command::Pause } else { Command::Play });
         self.busy();
         Task::none()
+    }
+
+    /// The last song is at its end and nothing comes after it.
+    fn at_queue_end(&self) -> bool {
+        let Some(s) = self.snap else { return false };
+        let at_end = s.ended || (s.duration_secs > 0.0 && s.pos_secs >= s.duration_secs - 0.05);
+        at_end && self.queue.as_ref().and_then(Queue::peek_next).is_none()
     }
 
     pub(super) fn next(&mut self) -> Task<Message> {
@@ -279,7 +293,7 @@ impl App {
                 if self.now == Some(i) {
                     // the song itself failed: skip on to the next playable one
                     return match q.advance() {
-                        Some(n) if n != i => self.load(n, 0.0, true),
+                        Some(n) if n != i => self.load(n, 0.0, self.load_play),
                         _ => Task::none(),
                     };
                 }
@@ -438,5 +452,79 @@ impl App {
         if self.playing() && self.last_save.elapsed() >= SAVE_EVERY {
             self.save_resume();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{App, new_app};
+    use crate::audio::engine::tests::{engine, fixture};
+    use crate::config::{Paths, ResumeState, Settings};
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    /// A folder of copies of the 2 s test sine, scanned, played through a pretend sound card.
+    fn app_with(name: &str, resume: impl FnOnce(&Path) -> ResumeState) -> (App, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("spindle-ui-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let music = dir.join("music/Folder");
+        std::fs::create_dir_all(&music).unwrap();
+        for song in ["01.mp3", "02.mp3"] {
+            std::fs::copy(fixture("sine440_2s.mp3"), music.join(song)).unwrap();
+        }
+        let paths = Paths { config: dir.join("config"), state: dir.join("state"), cache: dir.join("cache"), data: dir.join("data") };
+        let settings = Settings { music_root: dir.join("music"), online_lyrics: false, ..Settings::default() };
+        let library = crate::library::scan(&settings.music_root, None, None);
+        let (_, mpris_rx) = crossbeam_channel::unbounded();
+        let app = new_app(paths, settings, resume(&music), library, Some(engine().0), None, mpris_rx);
+        (app, music)
+    }
+
+    /// Hands the engine's events to the app, as the subscription does, until `done` (true) or `secs` pass (false).
+    fn pump(app: &mut App, secs: f64, mut done: impl FnMut(&App) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            app.snap = app.engine.as_ref().map(|e| e.snapshot());
+            if done(app) {
+                return true;
+            }
+            if let Ok(ev) = app.engine.as_ref().unwrap().events.recv_timeout(Duration::from_millis(5)) {
+                let _ = app.on_engine(ev);
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_dead_song_on_resume_stays_paused() {
+        let (mut app, music) = app_with("dead-resume", |m| ResumeState { track: Some(m.join("01.mp3")), ..ResumeState::default() });
+        std::fs::remove_file(music.join("01.mp3")).unwrap(); // deleted since the last scan
+        let _ = app.resume_playback();
+        let second = app.index_of(&music.join("02.mp3"));
+        assert!(pump(&mut app, 2.0, |a| a.now == second), "moves on to the next song");
+        assert!(pump(&mut app, 2.0, |a| a.snap.is_some_and(|s| s.duration_secs > 1.0)), "and loads it");
+        assert!(!pump(&mut app, 0.5, App::playing), "without starting to play: the user hadn't pressed play");
+    }
+
+    #[test]
+    fn play_after_the_queue_ended_starts_it_again() {
+        let (mut app, music) = app_with("ended", |m| ResumeState { track: Some(m.join("02.mp3")), position_secs: 1.6, ..ResumeState::default() });
+        let _ = app.resume_playback();
+        assert!(pump(&mut app, 2.0, |a| a.snap.is_some_and(|s| s.duration_secs > 1.0)));
+        let _ = app.play_pause();
+        assert!(pump(&mut app, 3.0, |a| a.snap.is_some_and(|s| !s.playing && s.pos_secs > 1.9)), "the last song plays out");
+        let _ = app.play_pause();
+        assert!(pump(&mut app, 1.0, App::playing), "Play starts the queue again");
+        assert_eq!(app.now, app.index_of(&music.join("01.mp3")), "from its first song");
+    }
+
+    #[test]
+    fn play_at_a_saved_end_starts_again() {
+        // closed after the queue ended: the saved place is the end of the last song
+        let (mut app, _) = app_with("saved-end", |m| ResumeState { track: Some(m.join("02.mp3")), position_secs: 2.0, ..ResumeState::default() });
+        let _ = app.resume_playback();
+        assert!(pump(&mut app, 2.0, |a| a.snap.is_some_and(|s| s.duration_secs > 1.0)));
+        let _ = app.play_pause();
+        assert!(pump(&mut app, 1.0, App::playing), "the first press of Play plays");
     }
 }

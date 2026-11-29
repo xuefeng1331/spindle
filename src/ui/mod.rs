@@ -98,6 +98,8 @@ pub struct App {
     mpris_pos_at: Instant,
     /// Counts songs started, for MPRIS track ids.
     track_serial: u64,
+    /// Whether the last song asked to load was to play: a song that fails to load hands this on to the next one.
+    load_play: bool,
     /// `--perf`: frame timings, and the signal that the time is up.
     frames: crate::perf::Frames,
     perf_done: Option<crossbeam_channel::Receiver<()>>,
@@ -215,8 +217,31 @@ fn boot() -> (App, Task<Message>) {
         .unwrap_or_else(|| Library::new(settings.music_root.clone(), Vec::new(), Vec::new()));
     let engine = Engine::start().inspect_err(|e| eprintln!("spindle: no audio output: {e}")).ok();
     let (mpris_tx, mpris_rx) = crossbeam_channel::unbounded();
+    let mut app = new_app(paths, settings, resume, library, engine, Some(crate::mpris::spawn(mpris_tx)), mpris_rx);
+    app.send(Command::Fx { vinyl: app.settings.vinyl_audio, crackle: app.settings.crackle, clicks: app.settings.clicks });
+    app.send(Command::Volume(app.volume));
+    app.reload_playlists();
+    let resumed = app.resume_playback();
+    if app.expanded {
+        app.show_playing();
+    }
+    let fit = app.fit_titles();
+    let scan = app.rescan();
+    (app, Task::batch([resumed, fit, scan]))
+}
+
+/// The app as it starts, before it has told the engine anything.
+fn new_app(
+    paths: Paths,
+    settings: Settings,
+    resume: ResumeState,
+    library: Library,
+    engine: Option<Engine>,
+    mpris: Option<MprisHandle>,
+    mpris_rx: crossbeam_channel::Receiver<MprisCmd>,
+) -> App {
     let blank = record::handle(label::render_printed("", None, &settings.colourway.palette(), record::label_px()));
-    let mut app = App {
+    App {
         paths,
         volume: resume.volume,
         library,
@@ -254,11 +279,12 @@ fn boot() -> (App, Task<Message>) {
         lyrics: None,
         show_lyrics: false,
         lyric_fitted: Vec::new(),
-        mpris: Some(crate::mpris::spawn(mpris_tx)),
+        mpris,
         mpris_rx,
         mpris_playing: None,
         mpris_pos_at: Instant::now(),
         track_serial: 0,
+        load_play: false,
         frames: crate::perf::Frames::default(),
         perf_done: crate::perf::PERF_SECS.get().map(|&secs| {
             let (tx, rx) = crossbeam_channel::bounded(1);
@@ -275,17 +301,7 @@ fn boot() -> (App, Task<Message>) {
         last_save: Instant::now(),
         settings,
         resume,
-    };
-    app.send(Command::Fx { vinyl: app.settings.vinyl_audio, crackle: app.settings.crackle, clicks: app.settings.clicks });
-    app.send(Command::Volume(app.volume));
-    app.reload_playlists();
-    let resumed = app.resume_playback();
-    if app.expanded {
-        app.show_playing();
     }
-    let fit = app.fit_titles();
-    let scan = app.rescan();
-    (app, Task::batch([resumed, fit, scan]))
 }
 
 impl App {
