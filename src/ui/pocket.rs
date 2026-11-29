@@ -20,6 +20,8 @@ pub enum PocketScreen {
     Playlists,
     Playlist(usize),
     Settings,
+    /// "Add to playlist" for this song: the playlists, then "+ New playlist".
+    AddTo(usize),
 }
 
 impl PocketScreen {
@@ -31,6 +33,8 @@ impl PocketScreen {
             PocketScreen::Folder(_) => PocketScreen::Folders,
             PocketScreen::Playlist(_) => PocketScreen::Playlists,
             PocketScreen::Folders | PocketScreen::Playlists | PocketScreen::Settings => PocketScreen::Menu,
+            // App::back returns to where the list was opened from
+            PocketScreen::AddTo(_) => PocketScreen::NowPlaying,
         }
     }
 }
@@ -110,7 +114,7 @@ fn line<'a>(i: usize, r: Row, selected: bool, accent: Color) -> Element<'a, Mess
         .height(Length::Fixed(ROW_H))
         .align_y(Vertical::Center)
         .style(move |_| container::Style { background: selected.then(|| accent.into()), ..Default::default() });
-    mouse_area(bar).on_press(Message::Pick(i)).interaction(mouse::Interaction::Pointer).into()
+    mouse_area(bar).on_press(Message::Pick(i)).on_right_press(Message::RightPick(i)).interaction(mouse::Interaction::Pointer).into()
 }
 
 impl App {
@@ -120,13 +124,14 @@ impl App {
             PocketScreen::Menu => menu_items().len(),
             PocketScreen::Folders => self.library.folders.len(),
             PocketScreen::Folder(f) => self.library.folders.get(f).map_or(0, |f| f.tracks.len()),
-            // playlists arrive in Task 21
-            PocketScreen::Playlists | PocketScreen::Playlist(_) => 0,
+            // the playlists, then "+ New playlist"
+            PocketScreen::Playlists | PocketScreen::AddTo(_) => self.playlists.len() + 1,
+            PocketScreen::Playlist(p) => self.playlist_songs.get(p).map_or(0, Vec::len),
             PocketScreen::Settings => settings::ROWS.len(),
         }
     }
 
-    fn cursor(&self) -> ListCursor {
+    pub(super) fn cursor(&self) -> ListCursor {
         self.cursors.get(&self.screen).copied().unwrap_or_default()
     }
 
@@ -144,14 +149,20 @@ impl App {
     pub(super) fn back(&mut self) {
         if self.root_input.take().is_some() {
             self.root_error = None;
+        } else if matches!(self.screen, PocketScreen::AddTo(_)) {
+            self.close_picker();
         } else {
             self.go(self.screen.back());
         }
     }
 
-    pub(super) fn pick(&mut self, i: usize) -> Task<Message> {
+    pub(super) fn set_sel(&mut self, i: usize) {
         let top = self.cursor().top;
         self.cursors.insert(self.screen, ListCursor { sel: i, top });
+    }
+
+    pub(super) fn pick(&mut self, i: usize) -> Task<Message> {
+        self.set_sel(i);
         self.select()
     }
 
@@ -179,6 +190,17 @@ impl App {
                 self.play(song, Some(&QueueSource::Folder(path)))
             }
             PocketScreen::Settings => self.apply_setting(settings::ROWS[sel]),
+            PocketScreen::Playlists if sel < self.playlists.len() => self.open(PocketScreen::Playlist(sel)),
+            PocketScreen::Playlists => self.start_naming(None, None),
+            PocketScreen::Playlist(p) => {
+                self.go(PocketScreen::NowPlaying);
+                self.play_entry(p, sel)
+            }
+            PocketScreen::AddTo(song) if sel < self.playlists.len() => {
+                self.add_to(sel, song);
+                Task::none()
+            }
+            PocketScreen::AddTo(song) => self.start_naming(None, Some(song)),
             _ => Task::none(),
         }
     }
@@ -198,6 +220,10 @@ impl App {
         let accent = self.settings.colourway.palette().accent;
         let lib = &self.library;
         let no_songs = format!("No songs in {}.\nChange the folder in Settings.", super::home_relative(&lib.root));
+        if self.naming.is_some() && !expanded {
+            return self.naming_view();
+        }
+        let new_row = || Row { text: "+ New playlist".into(), value: String::new(), strong: false };
         match self.screen {
             PocketScreen::Menu => {
                 let row = |i: usize| Row {
@@ -228,10 +254,37 @@ impl App {
                 let row = |i: usize| Row { text: settings::ROWS[i].label().into(), value: self.setting_value(settings::ROWS[i]), strong: false };
                 list(settings::ROWS.len(), row, cursor, accent, expanded, String::new())
             }
-            PocketScreen::Playlists | PocketScreen::Playlist(_) => list(0, |_| unreachable!(), cursor, accent, expanded, "No playlists yet.".into()),
+            PocketScreen::Playlists | PocketScreen::AddTo(_) => {
+                // the picker has no heading: its rows say what they do
+                let adding = matches!(self.screen, PocketScreen::AddTo(_));
+                let row = |i: usize| match self.playlists.get(i) {
+                    Some(p) => Row { text: if adding { format!("Add to {}", p.name) } else { p.name.clone() }, value: p.paths.len().to_string(), strong: false },
+                    None => new_row(),
+                };
+                list(self.playlists.len() + 1, row, cursor, accent, expanded, String::new())
+            }
+            PocketScreen::Playlist(p) if self.confirm_delete == Some(p) => list(0, |_| new_row(), cursor, accent, expanded, delete_question(&self.playlists[p].name)),
+            PocketScreen::Playlist(pi) => {
+                let (p, songs) = (&self.playlists[pi], &self.playlist_songs[pi]);
+                let row = |i: usize| {
+                    let n = songs[i];
+                    let dead = n.is_none_or(|n| self.unplayable.contains(&n));
+                    let value = match n {
+                        Some(n) if !dead => nowplaying::clock(lib.tracks[n].duration_secs),
+                        _ => "Can't play".into(),
+                    };
+                    Row { text: self.entry_title(p, i, n, false), value, strong: n.is_some() && self.now == n }
+                };
+                list(songs.len(), row, cursor, accent, expanded, "No songs yet.\nPress a on a song to add it here.".into())
+            }
             PocketScreen::NowPlaying => Space::new().into(),
         }
     }
+}
+
+/// Shift+Delete's question, shown in place of the playlist.
+pub fn delete_question(name: &str) -> String {
+    format!("Delete “{name}”?\nEnter deletes it. Any other key keeps it.")
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ pub mod label;
 pub mod library_view;
 pub mod nowplaying;
 mod playback;
+mod playlists;
 pub mod pocket;
 pub mod record;
 pub mod settings;
@@ -54,6 +55,16 @@ pub struct App {
     results: Vec<usize>,
     lib_cursor: ListCursor,
     lib_scroll_px: f32,
+    /// The playlists (sorted by name) and their songs' library indices (None: the file isn't in the library).
+    playlists: Vec<crate::playlist::Playlist>,
+    playlist_songs: Vec<Vec<Option<usize>>>,
+    /// The playlist the library screen shows instead of a folder.
+    lib_playlist: Option<usize>,
+    naming: Option<playlists::Naming>,
+    /// Where the "Add to playlist" list goes back to.
+    picker_from: PocketScreen,
+    /// Shift+Delete asked to delete this playlist: Enter confirms, anything else keeps it.
+    confirm_delete: Option<usize>,
     /// None when no audio output could be opened: the player still opens, silent.
     engine: Option<Engine>,
     /// The engine's state, read at every message.
@@ -111,6 +122,13 @@ pub enum Message {
     /// Pixels scrolled over the library list, down positive.
     LibScroll(f32),
     LibFolder(usize),
+    LibPlaylist(usize),
+    /// A right-click on a row of the pocket list or of the library: add its song to a playlist.
+    RightPick(usize),
+    LibRightPick(usize),
+    NewPlaylist,
+    NameTyped(String),
+    NameSubmitted,
     Resized(Size),
     /// A frame while something moves.
     Frame,
@@ -189,6 +207,12 @@ fn boot() -> (App, Task<Message>) {
         results: Vec::new(),
         lib_cursor: ListCursor::default(),
         lib_scroll_px: 0.0,
+        playlists: Vec::new(),
+        playlist_songs: Vec::new(),
+        lib_playlist: None,
+        naming: None,
+        picker_from: PocketScreen::NowPlaying,
+        confirm_delete: None,
         engine,
         snap: None,
         queue: None,
@@ -208,6 +232,7 @@ fn boot() -> (App, Task<Message>) {
     };
     app.send(Command::Fx { vinyl: app.settings.vinyl_audio, crackle: app.settings.crackle, clicks: app.settings.clicks });
     app.send(Command::Volume(app.volume));
+    app.reload_playlists();
     let resumed = app.resume_playback();
     if app.expanded {
         app.show_playing();
@@ -251,8 +276,43 @@ impl App {
         window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))
     }
 
+    /// Whether the library's list takes the wheel and the arrow keys: it's open, and no list on the pocket screen
+    /// ("Add to playlist") has asked for them.
+    fn lib_has_keys(&self) -> bool {
+        self.drawn_expanded() && !matches!(self.screen, PocketScreen::AddTo(_))
+    }
+
     fn act(&mut self, a: Action) -> Task<Message> {
-        let lib = self.drawn_expanded();
+        let lib = self.lib_has_keys();
+        if self.naming.is_some() && a == Action::Back {
+            self.naming = None;
+            return Task::none();
+        }
+        if let Some(p) = self.confirm_delete.take() {
+            // only Enter deletes; any other key keeps the playlist
+            if a == Action::Select {
+                self.delete_playlist(p);
+            }
+            return Task::none();
+        }
+        match a {
+            Action::AddToPlaylist => {
+                if let Some(song) = self.song_to_add() {
+                    self.open_picker(song);
+                }
+                return Task::none();
+            }
+            Action::MoveUp => self.move_entry(-1),
+            Action::MoveDown => self.move_entry(1),
+            Action::Remove => self.remove_entry(),
+            Action::Rename => {
+                if let Some((p, _)) = self.current_playlist() {
+                    return self.start_naming(Some(p), None);
+                }
+            }
+            Action::DeletePlaylist => self.confirm_delete = self.current_playlist().map(|(p, _)| p),
+            _ => {}
+        }
         match a {
             Action::ToggleExpand => return self.toggle_expand(),
             Action::Search if lib => return iced::widget::operation::focus(library_view::SEARCH),
@@ -285,7 +345,7 @@ impl App {
                 self.send(Command::Mute(self.muted));
                 self.volume_shown = Some(Instant::now());
             }
-            // lyrics and playlists arrive in Tasks 21–23
+            // lyrics arrive in Task 23
             _ => {}
         }
         Task::none()
@@ -295,9 +355,9 @@ impl App {
         self.send(Command::Clack);
         match b {
             WheelButton::PlayPause => self.play_pause(),
-            WheelButton::Centre if self.drawn_expanded() => self.lib_play(self.lib_cursor.sel),
+            WheelButton::Centre if self.lib_has_keys() => self.act(Action::Select),
             WheelButton::Centre => self.select(),
-            WheelButton::Menu if self.drawn_expanded() => self.act(Action::Back),
+            WheelButton::Menu if self.lib_has_keys() => self.act(Action::Back),
             WheelButton::Next => self.next(),
             WheelButton::Prev => self.prev(),
             WheelButton::Menu => {
@@ -332,7 +392,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::Drag => return window::latest().and_then(window::drag),
         Message::Wheel(n) => {
             // on the now-playing screen the wheel is the volume knob, clockwise louder; in lists it moves the selection
-            if app.drawn_expanded() {
+            if app.lib_has_keys() {
                 app.lib_move(n);
             } else if app.screen == PocketScreen::NowPlaying {
                 app.change_volume(0.02 * n as f32);
@@ -404,6 +464,23 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::LibPlay(i) => return app.lib_play(i),
         Message::LibScroll(px) => app.lib_scroll(px),
         Message::LibFolder(f) => app.show_folder(f),
+        Message::LibPlaylist(p) => app.show_playlist(p),
+        Message::RightPick(i) => {
+            app.set_sel(i);
+            return app.act(Action::AddToPlaylist);
+        }
+        Message::LibRightPick(i) => {
+            app.lib_cursor.sel = i;
+            return app.act(Action::AddToPlaylist);
+        }
+        Message::NewPlaylist => return app.start_naming(None, None),
+        Message::NameTyped(t) => {
+            if let Some(n) = &mut app.naming {
+                n.text = t;
+                n.error = None;
+            }
+        }
+        Message::NameSubmitted => app.submit_name(),
         Message::Resized(size) => {
             app.window_size = size;
             if app.focus_search && app.drawn_expanded() {

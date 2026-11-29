@@ -52,8 +52,29 @@ impl App {
         self.lib_folder.or_else(|| self.now.map(|n| self.library.tracks[n].folder)).unwrap_or(0)
     }
 
+    /// The playlist the list shows (not while searching).
+    pub(super) fn lib_playlist_shown(&self) -> Option<usize> {
+        self.lib_playlist.filter(|_| self.query.is_empty())
+    }
+
+    /// Rows in the list.
+    pub(super) fn lib_len(&self) -> usize {
+        match self.lib_playlist_shown() {
+            Some(p) => self.playlist_songs.get(p).map_or(0, Vec::len),
+            None => self.lib_items().len(),
+        }
+    }
+
+    /// Row `i`'s song; `Some(None)` is a playlist entry whose file isn't in the library.
+    pub(super) fn lib_entry(&self, i: usize) -> Option<Option<usize>> {
+        match self.lib_playlist_shown() {
+            Some(p) => self.playlist_songs.get(p)?.get(i).copied(),
+            None => self.lib_items().get(i).map(|&n| Some(n)),
+        }
+    }
+
     /// The songs in the list: search results while searching, otherwise the folder's songs.
-    pub(super) fn lib_items(&self) -> &[usize] {
+    fn lib_items(&self) -> &[usize] {
         if !self.query.is_empty() {
             return &self.results;
         }
@@ -61,7 +82,7 @@ impl App {
     }
 
     pub(super) fn lib_move(&mut self, n: i32) {
-        self.lib_cursor = self.lib_cursor.moved(n, self.lib_items().len(), VISIBLE);
+        self.lib_cursor = self.lib_cursor.moved(n, self.lib_len(), VISIBLE);
     }
 
     /// A mouse wheel or touchpad over the list, in pixels: scrolls the view a row at a time.
@@ -69,7 +90,7 @@ impl App {
         self.lib_scroll_px += px;
         let rows = (self.lib_scroll_px / ROW_H).trunc();
         self.lib_scroll_px -= rows * ROW_H;
-        self.lib_cursor = self.lib_cursor.scrolled(rows as i32, self.lib_items().len(), VISIBLE);
+        self.lib_cursor = self.lib_cursor.scrolled(rows as i32, self.lib_len(), VISIBLE);
     }
 
     pub(super) fn set_query(&mut self, q: String) {
@@ -80,21 +101,35 @@ impl App {
 
     pub(super) fn show_folder(&mut self, f: usize) {
         self.lib_folder = Some(f);
+        self.lib_playlist = None;
+        self.set_query(String::new());
+    }
+
+    pub(super) fn show_playlist(&mut self, p: usize) {
+        self.lib_playlist = Some(p);
         self.set_query(String::new());
     }
 
     /// Selects the playing song in its folder, a few rows down from the top, when the library opens.
     pub(super) fn show_playing(&mut self) {
         let Some(n) = self.now.filter(|_| self.query.is_empty()) else { return };
-        self.lib_folder = Some(self.library.tracks[n].folder);
-        if let Some(i) = self.lib_items().iter().position(|&t| t == n) {
-            let len = self.lib_items().len();
+        // a playlist that's open stays open when it has the song
+        if self.lib_playlist_shown().is_none_or(|p| !self.playlist_songs[p].contains(&Some(n))) {
+            self.lib_playlist = None;
+            self.lib_folder = Some(self.library.tracks[n].folder);
+        }
+        if let Some(i) = (0..self.lib_len()).position(|i| self.lib_entry(i) == Some(Some(n))) {
+            let len = self.lib_len();
             self.lib_cursor = super::pocket::ListCursor { sel: i, top: i.saturating_sub(3) }.moved(0, len, VISIBLE);
         }
     }
 
-    /// Enter, the centre button or a double click: play the row, queueing its folder.
+    /// Enter, the centre button or a double click: play the row, queueing its folder or playlist.
     pub(super) fn lib_play(&mut self, i: usize) -> Task<Message> {
+        if let Some(p) = self.lib_playlist_shown() {
+            self.lib_cursor.sel = i;
+            return self.play_entry(p, i);
+        }
         let Some(&song) = self.lib_items().get(i) else { return Task::none() };
         self.lib_cursor.sel = i;
         let folder = self.library.folders[self.library.tracks[song].folder].path.clone();
@@ -126,42 +161,63 @@ impl App {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let heading = |s: &'static str| container(text(s).size(10.5).font(weight(font::Weight::Semibold)).color(ink(0.55))).padding(Padding { top: 6.0, bottom: 3.0, ..Padding::ZERO });
-        let shown = self.query.is_empty().then(|| self.lib_folder());
-        let folders = self.library.folders.iter().enumerate().map(|(i, f)| {
-            let on = shown == Some(i);
+        let playlist = self.lib_playlist_shown();
+        let folder = (self.query.is_empty() && playlist.is_none()).then(|| self.lib_folder());
+        let chip = |name: String, count: usize, on: bool, press: Message| -> Element<'_, Message> {
             let lh = LineHeight::Relative(1.5);
-            let name = text(f.name.clone()).size(12).line_height(lh).font(weight(if on { font::Weight::Semibold } else { font::Weight::Medium })).wrapping(Wrapping::None);
-            let count = text(f.tracks.len().to_string()).size(12).line_height(lh).color(ink(0.5));
+            let name = text(name).size(12).line_height(lh).font(weight(if on { font::Weight::Semibold } else { font::Weight::Medium })).wrapping(Wrapping::None);
+            let count = text(count.to_string()).size(12).line_height(lh).color(ink(0.5));
             let line = row![container(name).width(Length::Fill).clip(true), count].spacing(4);
             let chip = container(line).padding(Padding { top: 2.0, right: 8.0, bottom: 2.0, left: 6.0 }).width(Length::Fill).style(move |_| container::Style {
                 background: on.then(|| ink(0.1).into()),
                 border: Border { radius: 3.0.into(), ..Border::default() },
                 ..Default::default()
             });
-            let chip = mouse_area(chip).on_press(Message::LibFolder(i)).interaction(mouse::Interaction::Pointer);
+            let chip = mouse_area(chip).on_press(press).interaction(mouse::Interaction::Pointer);
             container(chip).padding(Padding { right: 6.0, ..Padding::ZERO }).into()
+        };
+        let naming = self.naming.as_ref();
+        let field = || container(self.name_field()).padding(Padding { right: 6.0, bottom: 2.0, ..Padding::ZERO }).into();
+        let folders = self.library.folders.iter().enumerate().map(|(i, f)| chip(f.name.clone(), f.tracks.len(), folder == Some(i), Message::LibFolder(i)));
+        let lists = self.playlists.iter().enumerate().map(|(i, p)| match naming {
+            Some(n) if n.renaming == Some(i) => field(),
+            _ => chip(p.name.clone(), p.paths.len(), playlist == Some(i), Message::LibPlaylist(i)),
         });
-        // playlists (and "+ New playlist") work from Task 21
-        let new = container(text("+ New playlist").size(12).line_height(LineHeight::Relative(1.5)).color(ink(0.6))).padding(Padding { top: 2.0, bottom: 2.0, left: 6.0, ..Padding::ZERO });
-        column![heading("Folders"), column(folders), heading("Playlists"), new]
+        let new: Element<'_, Message> = match naming {
+            Some(n) if n.renaming.is_none() => field(),
+            _ => {
+                let label = container(text("+ New playlist").size(12).line_height(LineHeight::Relative(1.5)).color(ink(0.6))).padding(Padding { top: 2.0, bottom: 2.0, left: 6.0, ..Padding::ZERO });
+                mouse_area(label).on_press(Message::NewPlaylist).interaction(mouse::Interaction::Pointer).into()
+            }
+        };
+        let note: Element<'_, Message> = match naming.and_then(|n| n.error.clone()) {
+            Some(e) => container(text(e).size(10.5).color(ink(0.65))).padding(Padding { right: 6.0, left: 6.0, ..Padding::ZERO }).into(),
+            None => Space::new().into(),
+        };
+        // shortcut: the sidebar doesn't scroll; fine for a handful of folders and playlists, make it a scrollable if they outgrow ~14 rows
+        column![heading("Folders"), column(folders), heading("Playlists"), column(lists), new, note]
             .padding(Padding { top: 2.0, left: 9.0, ..Padding::ZERO })
             .width(Length::Fixed(SIDE_W))
             .into()
     }
 
     fn songs(&self, accent: Color) -> Element<'_, Message> {
-        let items = self.lib_items();
+        let len = self.lib_len();
         let c = self.lib_cursor;
-        let body: Element<'_, Message> = if items.is_empty() {
-            let msg = if self.query.is_empty() {
+        let body: Element<'_, Message> = if let Some(p) = self.confirm_delete.filter(|&p| self.lib_playlist_shown() == Some(p)) {
+            container(text(super::pocket::delete_question(&self.playlists[p].name)).size(12).color(ink(0.8)).center()).center(Length::Fill).padding(12).into()
+        } else if len == 0 {
+            let msg = if self.lib_playlist_shown().is_some() {
+                "No songs yet.\nPress a on a song, or right-click it, to add it here.".to_string()
+            } else if self.query.is_empty() {
                 format!("No songs in {}.\nChange the folder in Settings.", super::home_relative(&self.library.root))
             } else {
                 format!("No songs match “{}”.", self.query.trim())
             };
             container(text(msg).size(12).color(ink(0.6)).center()).center(Length::Fill).padding(12).into()
         } else {
-            let end = (c.top + VISIBLE + 1).min(items.len());
-            column((c.top..end).map(|i| self.song_row(i, items[i], i == c.sel, accent))).into()
+            let end = (c.top + VISIBLE + 1).min(len);
+            column((c.top..end).map(|i| self.song_row(i, self.lib_entry(i).flatten(), i == c.sel, accent))).into()
         };
         let list = container(body).width(Length::Fill).height(Length::Fill).clip(true);
         mouse_area(list)
@@ -175,21 +231,28 @@ impl App {
             .into()
     }
 
-    fn song_row(&self, i: usize, n: usize, selected: bool, accent: Color) -> Element<'_, Message> {
-        let t = &self.library.tracks[n];
-        let playing = self.now == Some(n);
-        let dead = self.unplayable.contains(&n);
+    /// Row `i`: song `n`, or a playlist entry whose file isn't in the library.
+    fn song_row(&self, i: usize, n: Option<usize>, selected: bool, accent: Color) -> Element<'_, Message> {
+        let t = n.map(|n| &self.library.tracks[n]);
+        let playing = n.is_some() && self.now == n;
+        let dead = n.is_none_or(|n| self.unplayable.contains(&n));
         let base = if selected { Color::WHITE } else { SCREEN_TEXT };
         let tone = |a: f32| Color { a: a * if dead { 0.4 } else { 1.0 }, ..base };
-        let title = self.fitted.get(&t.path).map_or_else(|| t.title.clone(), |f| f.1.clone());
+        let title = match self.lib_playlist_shown() {
+            Some(p) => self.entry_title(&self.playlists[p], i, n, true),
+            None => t.map(|t| self.fitted.get(&t.path).map_or_else(|| t.title.clone(), |f| f.1.clone())).unwrap_or_default(),
+        };
         let title = text(title)
             .size(12)
             .line_height(LineHeight::Relative(1.5))
             .font(weight(if playing { font::Weight::Bold } else { font::Weight::Medium }))
             .color(tone(1.0))
             .wrapping(Wrapping::None);
-        let artist = text(t.artist.clone().unwrap_or_default()).size(10.5).line_height(LineHeight::Relative(1.2)).color(tone(if selected { 0.75 } else { 0.6 })).wrapping(Wrapping::None);
-        let detail = if dead { "Can't play".to_string() } else { nowplaying::clock(t.duration_secs) };
+        let artist = text(t.and_then(|t| t.artist.clone()).unwrap_or_default()).size(10.5).line_height(LineHeight::Relative(1.2)).color(tone(if selected { 0.75 } else { 0.6 })).wrapping(Wrapping::None);
+        let detail = match t {
+            Some(t) if !dead => nowplaying::clock(t.duration_secs),
+            _ => "Can't play".to_string(),
+        };
         let detail = text(detail).size(10.5).color(tone(if selected { 0.75 } else { 0.6 }));
         let marker: Element<'_, Message> = if playing {
             canvas(Dot { label: self.settings.colourway.palette().label }).width(Length::Fixed(11.0)).height(Length::Fixed(11.0)).into()
@@ -209,7 +272,7 @@ impl App {
             .height(Length::Fixed(ROW_H))
             .align_y(Vertical::Center)
             .style(move |_| container::Style { background: selected.then(|| accent.into()), ..Default::default() });
-        mouse_area(bar).on_press(Message::LibPick(i)).on_double_click(Message::LibPlay(i)).into()
+        mouse_area(bar).on_press(Message::LibPick(i)).on_double_click(Message::LibPlay(i)).on_right_press(Message::LibRightPick(i)).into()
     }
 }
 

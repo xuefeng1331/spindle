@@ -111,9 +111,14 @@ impl App {
                     return (f.tracks.clone(), QueueSource::Folder(f.path.clone()));
                 }
             }
-            _ => {}
+            Some(QueueSource::Playlist(name)) => {
+                if let Some(items) = self.playlist_items(name).filter(|items| items.contains(&song)) {
+                    return (items, QueueSource::Playlist(name.clone()));
+                }
+            }
+            None => {}
         }
-        // playlists (Task 21) and vanished folders fall back to the song's folder
+        // vanished folders and playlists fall back to the song's folder
         let f = &self.library.folders[self.library.tracks[song].folder];
         (f.tracks.clone(), QueueSource::Folder(f.path.clone()))
     }
@@ -290,6 +295,8 @@ impl App {
         self.library = lib;
         self.unplayable.clear();
         self.now = now_path.as_ref().and_then(|p| self.index_of(p));
+        // the playlists' songs are library indices, which a scan renumbers
+        self.reload_playlists();
         let resumed = match (now_path, self.now) {
             (_, Some(song)) => {
                 let source = self.resume.source.clone();
