@@ -1,8 +1,8 @@
-//! The anodized aluminium body: drop shadow, 160° gradient, vertical brush lines, inner light and shade,
+//! The anodized aluminium body (the compositor draws its shadow): 160° gradient, vertical brush lines, inner light and shade,
 //! and the screens' bezels with their blank LCD panels. Drawn once into a cache.
 use super::Message;
 use super::keys::Action;
-use super::draw::{blurred, grow, linear, rounded, shrink};
+use super::draw::{linear, rounded, shrink};
 use super::geometry::{self as g, BODY_RADIUS};
 use crate::palette::{Colourway, SCREEN_BEZEL, SCREEN_BOTTOM, SCREEN_TOP};
 use iced::mouse::{self, Button, Cursor};
@@ -54,7 +54,6 @@ impl canvas::Program<Message> for BodyCanvas {
 fn paint(f: &mut Frame, colourway: Colourway, open: f32) {
     let body = g::body(open);
     let p = colourway.palette();
-    shadow(f, body);
     f.fill(&rounded(body, BODY_RADIUS), linear(body, 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
     brush(f, body, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
     edges(f, body);
@@ -95,18 +94,10 @@ fn right_of(r: Rectangle, x: f32) -> Option<(Rectangle, bool)> {
     Some(if x <= r.x { (r, false) } else { (Rectangle { x, width: right - x, ..r }, true) })
 }
 
-/// The mockup's `0 18px 30px -14px rgba(20,25,35,.5)`: a box 14 px smaller than the body, 18 px lower, blurred.
-/// σ 11 rather than CSS's 15 so it fades out inside the window's margin instead of being cut at the window edge.
-fn shadow(f: &mut Frame, body: Rectangle) {
-    let core = Rectangle { y: body.y + 14.0 + 18.0, ..shrink(body, 14.0) };
-    let room = g::MARGIN - (core.y + core.height - body.y - body.height); // the margin left below the core
-    blurred(f, Color::from_rgba8(20, 25, 35, 0.5), 11.0, room, |e| rounded(grow(core, e), (16.0 + e).max(0.0)));
-}
-
 /// A short slot engraved by the right edge, the handle that opens the library: a shaded groove with a lit lip.
 fn grip(f: &mut Frame, open: f32, light: bool) {
     let g = g::grip(open);
-    let slot = Rectangle { x: g.x - 1.0, y: g.y + 17.0, width: 3.0, height: 26.0 };
+    let slot = Rectangle { x: g.x + g.width - 6.0, y: g.y + 17.0, width: 3.0, height: 26.0 };
     let shade = if light { 0.16 } else { 0.32 };
     f.fill(&rounded(slot, 1.5), Color::from_rgba(0.0, 0.0, 0.0, shade));
     let lip = Rectangle { x: slot.x + 3.0, ..slot };

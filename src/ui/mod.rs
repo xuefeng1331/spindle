@@ -195,11 +195,11 @@ const VOLUME_SHOWN: Duration = Duration::from_millis(1200);
 
 pub fn run() -> iced::Result {
     let expanded = load::<ResumeState>(&Paths::new().state.join("state.toml")).expanded;
-    let (w, h) = if expanded { geometry::expanded_window() } else { geometry::pocket_window() };
+    let (w, h) = geometry::window(expanded);
     let (pw, ph) = geometry::screen_px((w, h));
     // the user's float-new-windows rule sizes every new window: take our size back once we're mapped
     std::thread::spawn(move || {
-        if let Err(e) = hypr::fit_when_mapped(pw, ph) {
+        if let Err(e) = hypr::fit_when_mapped(pw, ph, geometry::radius_px()) {
             eprintln!("spindle: can't size the window: {e}");
         }
     });
@@ -351,19 +351,37 @@ impl App {
         }
         let grow = self.expanded && !self.wide;
         self.drawer.turn(Instant::now(), self.expanded, !grow);
-        if grow { self.resize_window(true) } else { Task::none() }
+        if grow {
+            return self.resize_window(true); // hides the shadow in the same go
+        }
+        if let Err(e) = hypr::set_shadow(false) {
+            eprintln!("spindle: can't hide the shadow: {e}");
+        }
+        Task::none()
     }
 
     /// Asks for the library's window size or the pocket's, keeping the top-left corner where the monitor has room.
     fn resize_window(&mut self, wide: bool) -> Task<Message> {
         self.wide = wide;
-        let (w, h) = if wide { geometry::expanded_window() } else { geometry::pocket_window() };
-        let (pw, ph) = geometry::screen_px((w, h));
-        match hypr::regrow(pw, ph, self.shifted) {
-            Ok(moved) => self.shifted = moved,
-            Err(e) => eprintln!("spindle: can't resize the window: {e}"),
+        let (moved, task) = self.ask_size(self.shifted);
+        if let Some(m) = moved {
+            self.shifted = m;
         }
-        window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))
+        task
+    }
+
+    /// Something else resized the window (a drag on its border): back to its size, where it is.
+    fn hold_size(&mut self) -> Task<Message> {
+        self.ask_size(0).1
+    }
+
+    /// Asks Hyprland and iced for the window's size, moving back right by `shifted` if it shrinks (see
+    /// `hypr::regrow`); the shadow shows unless the body is sliding. Gives how far Hyprland moved it left.
+    fn ask_size(&self, shifted: i32) -> (Option<i32>, Task<Message>) {
+        let (w, h) = geometry::window(self.wide);
+        let (pw, ph) = geometry::screen_px((w, h));
+        let moved = hypr::regrow(pw, ph, shifted, !self.drawer.moving()).map_err(|e| eprintln!("spindle: can't resize the window: {e}")).ok();
+        (moved, window::latest().and_then(move |id| window::resize(id, Size::new(w, h))))
     }
 
     /// Whether the library's list takes the wheel and the arrow keys: it's open, and no list on the pocket screen
@@ -689,6 +707,9 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             if (size.width - geometry::expanded_window().0).abs() < 1.0 {
                 app.drawer.room(Instant::now());
             }
+            if geometry::resized_by_others((size.width, size.height), app.wide) && hypr::fitted() {
+                return app.hold_size();
+            }
         }
         Message::Tick => app.save_now_and_then(),
         Message::Frame => {
@@ -697,8 +718,12 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
             app.save_now_and_then();
             app.drain_vis();
             let mut tasks = Vec::new();
-            if app.drawer.step(now) && !app.expanded {
-                tasks.push(app.resize_window(false));
+            if app.drawer.step(now) {
+                if !app.expanded {
+                    tasks.push(app.resize_window(false)); // the shadow comes back with the pocket's size
+                } else if let Err(e) = hypr::set_shadow(true) {
+                    eprintln!("spindle: can't show the shadow: {e}");
+                }
             }
             if app.focus_search && app.expanded {
                 app.focus_search = false;

@@ -13,8 +13,6 @@ pub const RECORD: f32 = 104.0;
 pub const LABEL_FRAC: f32 = 0.44;
 pub const LIB_W: f32 = 440.0;
 pub const LIB_H: f32 = 374.0;
-/// Transparent room around the body for its shadow.
-pub const MARGIN: f32 = 24.0;
 pub const BODY_RADIUS: f32 = 30.0;
 
 /// The whole player is drawn this much bigger than the sizes here (the spec's 1x was small on a 1080p screen).
@@ -25,17 +23,35 @@ pub fn screen_px((w, h): (f32, f32)) -> (u32, u32) {
     ((w * SCALE).round() as u32, (h * SCALE).round() as u32)
 }
 
+/// The window is the body, nothing round it: the compositor snaps its edges and draws its shadow (a transparent
+/// margin for a shadow of our own counted as window, leaving a gap where it snapped to a screen edge).
 pub fn pocket_window() -> (f32, f32) {
-    (BODY_W + 2.0 * MARGIN, BODY_H + 2.0 * MARGIN)
+    (BODY_W, BODY_H)
 }
 
 pub fn expanded_window() -> (f32, f32) {
-    (PAD + LIB_W + PAD + SCREEN_W + PAD + 2.0 * MARGIN, BODY_H + 2.0 * MARGIN)
+    (PAD + LIB_W + PAD + SCREEN_W + PAD, BODY_H)
+}
+
+/// Whether the window isn't the size asked for (pocket or `wide`): something else resized it.
+pub fn resized_by_others((w, h): (f32, f32), wide: bool) -> bool {
+    let (want_w, want_h) = window(wide);
+    (w - want_w).abs() >= 1.0 || (h - want_h).abs() >= 1.0
+}
+
+/// The body's corner radius in the compositor's pixels, for the rounding it gives the window.
+pub fn radius_px() -> u32 {
+    (BODY_RADIUS * SCALE).round() as u32
+}
+
+/// The window's size: the pocket player's, or with the library out.
+pub fn window(wide: bool) -> (f32, f32) {
+    if wide { expanded_window() } else { pocket_window() }
 }
 
 /// The aluminium body, `open` from 0 (the pocket player) to 1 (the library out): its left edge never moves.
 pub fn body(open: f32) -> Rectangle {
-    Rectangle::new(Point::new(MARGIN, MARGIN), Size::new(BODY_W + open * (LIB_W + PAD), BODY_H))
+    Rectangle::new(Point::ORIGIN, Size::new(BODY_W + open * (LIB_W + PAD), BODY_H))
 }
 
 /// Where the pocket player's column (screen over wheel) starts.
@@ -50,7 +66,7 @@ pub fn screen() -> Rectangle {
 
 /// The library screen, bezel included, where it rests with the library out.
 pub fn library() -> Rectangle {
-    Rectangle::new(Point::new(MARGIN + PAD + SCREEN_W + PAD, MARGIN + PAD), Size::new(LIB_W, LIB_H))
+    Rectangle::new(Point::new(PAD + SCREEN_W + PAD, PAD), Size::new(LIB_W, LIB_H))
 }
 
 /// The part of the library screen showing while the body is `open`: it comes out from under the column's edge.
@@ -79,10 +95,10 @@ pub fn in_rounded(r: Rectangle, radius: f32, p: Point) -> bool {
     p.distance(Point::new(cx, cy)) <= radius
 }
 
-/// The 10 × 60 px grip centred on the body's right edge: a press opens or closes the library.
+/// The 10 × 60 px grip just inside the body's right edge, half way down: a press opens or closes the library.
 pub fn grip(open: f32) -> Rectangle {
     let b = body(open);
-    Rectangle { x: b.x + b.width - 5.0, y: b.y + b.height / 2.0 - 30.0, width: 10.0, height: 60.0 }
+    Rectangle { x: b.x + b.width - 10.0, y: b.y + b.height / 2.0 - 30.0, width: 10.0, height: 60.0 }
 }
 
 /// A left press here moves the window: bare aluminium, not a screen, the wheel or the grip.
@@ -100,66 +116,71 @@ mod tests {
 
     #[test]
     fn player_is_drawn_one_and_a_half_times_the_spec() {
-        assert_eq!(screen_px(pocket_window()), (408, 681));
-        assert_eq!(screen_px(expanded_window()), (1092, 681));
+        assert_eq!(screen_px(pocket_window()), (336, 609));
+        assert_eq!(screen_px(expanded_window()), (1020, 609));
     }
 
     #[test]
-    fn window_sizes() {
-        assert_eq!(pocket_window(), (272.0, 454.0));
-        assert_eq!(expanded_window(), (728.0, 454.0));
+    fn the_window_is_the_body_so_the_compositor_snaps_and_shadows_the_body_itself() {
+        assert_eq!(pocket_window(), (BODY_W, BODY_H));
+        assert_eq!(expanded_window(), (680.0, 406.0));
+        assert_eq!(body(0.0), Rectangle::new(Point::ORIGIN, Size::new(pocket_window().0, pocket_window().1)));
+        assert_eq!(body(1.0), Rectangle::new(Point::ORIGIN, Size::new(expanded_window().0, expanded_window().1)));
+    }
+
+    #[test]
+    fn a_size_nobody_asked_for_is_put_back() {
+        assert!(!resized_by_others((224.0, 406.0), false));
+        assert!(!resized_by_others((680.4, 406.0), true), "rounding");
+        assert!(resized_by_others((680.0, 406.0), false), "the library's size while it should be the pocket's");
+        assert!(resized_by_others((240.0, 406.0), false), "dragged wider by its border");
     }
 
     #[test]
     fn pocket_parts_fill_the_body() {
-        assert_eq!(wheel_centre(), Point::new(136.0, 338.0));
-        assert_eq!(wheel_centre().y + WHEEL / 2.0 + PAD, MARGIN + BODY_H);
-        assert_eq!(record_centre(), Point::new(136.0, 110.0));
-        assert_eq!(screen(), Rectangle::new(Point::new(40.0, 40.0), Size::new(SCREEN_W, SCREEN_H)));
+        assert_eq!(wheel_centre(), Point::new(112.0, 314.0));
+        assert_eq!(wheel_centre().y + WHEEL / 2.0 + PAD, BODY_H);
+        assert_eq!(record_centre(), Point::new(112.0, 86.0));
+        assert_eq!(screen(), Rectangle::new(Point::new(16.0, 16.0), Size::new(SCREEN_W, SCREEN_H)));
     }
 
     #[test]
     fn the_body_opens_to_the_right_and_its_left_edge_stays() {
-        assert_eq!(body(0.0), Rectangle::new(Point::new(24.0, 24.0), Size::new(224.0, 406.0)));
-        assert_eq!(body(1.0), Rectangle::new(Point::new(24.0, 24.0), Size::new(680.0, 406.0)));
-        assert_eq!(body(0.5).width, 452.0, "halfway");
-        assert_eq!(body(1.0).x + body(1.0).width + MARGIN, expanded_window().0);
-        assert_eq!(body(0.0).x + body(0.0).width + MARGIN, pocket_window().0);
+        assert_eq!(body(0.5), Rectangle::new(Point::ORIGIN, Size::new(452.0, 406.0)), "halfway");
     }
 
     #[test]
     fn the_library_rests_right_of_the_column_and_comes_out_with_the_edge() {
-        assert_eq!(library(), Rectangle::new(Point::new(248.0, 40.0), Size::new(LIB_W, LIB_H)));
-        assert_eq!(library().y + LIB_H + PAD, MARGIN + BODY_H);
+        assert_eq!(library(), Rectangle::new(Point::new(224.0, 16.0), Size::new(LIB_W, LIB_H)));
+        assert_eq!(library().y + LIB_H + PAD, BODY_H);
         assert_eq!(library().x + LIB_W + PAD, body(1.0).x + body(1.0).width);
         assert_eq!(library_shown(1.0), library());
         assert_eq!(library_shown(0.0).width, 0.0, "closed: none of it shows");
         let half = library_shown(0.5);
-        assert_eq!((half.x, half.width), (248.0, 452.0 + 24.0 - 16.0 - 248.0), "up to the moving edge's padding");
+        assert_eq!((half.x, half.width), (224.0, 452.0 - 16.0 - 224.0), "up to the moving edge's padding");
     }
 
     #[test]
-    fn grip_rides_the_right_edge() {
-        assert_eq!(grip(0.0), Rectangle { x: 243.0, y: 197.0, width: 10.0, height: 60.0 });
-        assert_eq!(grip(1.0).x, 699.0);
-        assert!(!drags_window(Point::new(245.0, 227.0), 0.0), "a press on the grip opens the library instead of dragging");
-        assert!(!drags_window(Point::new(701.0, 227.0), 1.0));
+    fn grip_sits_just_inside_the_right_edge() {
+        assert_eq!(grip(0.0), Rectangle { x: 214.0, y: 173.0, width: 10.0, height: 60.0 });
+        assert_eq!(grip(1.0).x, 670.0);
+        assert!(!drags_window(Point::new(221.0, 203.0), 0.0), "a press on the grip opens the library instead of dragging");
+        assert!(!drags_window(Point::new(676.0, 203.0), 1.0));
     }
 
     #[test]
     fn press_on_bare_aluminium_drags() {
         let drags = |x, y, open| drags_window(Point::new(x, y), open);
-        assert!(drags(30.0, 250.0, 0.0), "beside the wheel");
-        assert!(drags(136.0, 251.0, 0.0), "between screen and wheel");
-        assert!(!drags(10.0, 250.0, 0.0), "the transparent margin");
-        assert!(!drags(26.0, 26.0, 0.0), "outside the rounded corner");
-        assert!(!drags(40.0, 40.0, 0.0), "the screen");
-        assert!(!drags(136.0, 338.0, 0.0), "the wheel");
-        assert!(!drags(300.0, 250.0, 0.0), "past the closed body");
-        assert!(!drags(400.0, 200.0, 1.0), "the library screen");
-        assert!(drags(240.0, 300.0, 1.0), "between the column and the library");
-        assert!(drags(696.0, 300.0, 1.0), "right of the library");
-        assert!(!drags(400.0, 200.0, 0.5), "the part of the library already out");
-        assert!(drags(468.0, 300.0, 0.5), "the moving edge's padding");
+        assert!(drags(6.0, 226.0, 0.0), "beside the wheel");
+        assert!(drags(112.0, 227.0, 0.0), "between screen and wheel");
+        assert!(!drags(2.0, 2.0, 0.0), "outside the rounded corner");
+        assert!(!drags(16.0, 16.0, 0.0), "the screen");
+        assert!(!drags(112.0, 314.0, 0.0), "the wheel");
+        assert!(!drags(276.0, 226.0, 0.0), "past the closed body");
+        assert!(!drags(376.0, 176.0, 1.0), "the library screen");
+        assert!(drags(216.0, 276.0, 1.0), "between the column and the library");
+        assert!(drags(672.0, 276.0, 1.0), "right of the library");
+        assert!(!drags(376.0, 176.0, 0.5), "the part of the library already out");
+        assert!(drags(444.0, 276.0, 0.5), "the moving edge's padding");
     }
 }

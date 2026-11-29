@@ -2,6 +2,7 @@
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// On Hyprland (its instance is in the environment).
@@ -84,8 +85,14 @@ pub fn resize_cmd(addr: &str, w: u32, h: u32) -> String {
 
 /// Resizes to w×h keeping the top-left corner (Hyprland's resize keeps the centre), in one batch so both land in
 /// the same frame: an old picture Hyprland shows until the new one comes is then still in the right place.
-pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32) -> String {
-    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
+/// The compositor's shadow on or off: it is hidden while the body slides, or it would outline the window's
+/// full size around the part the body hasn't reached yet.
+pub fn shadow_cmd(addr: &str, on: bool) -> String {
+    set_prop_cmd(addr, "no_shadow", if on { "false" } else { "true" })
+}
+
+pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32, shadow: bool) -> String {
+    format!("[[BATCH]]{};{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1), shadow_cmd(&c.address, shadow))
 }
 
 /// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
@@ -97,15 +104,17 @@ pub fn set_prop_cmd(addr: &str, prop: &str, value: &str) -> String {
     format!(r#"dispatch hl.dsp.window.set_prop({{ prop = "{prop}", value = "{value}", window = "address:{addr}" }})"#)
 }
 
-/// The player draws its own body, rounded corners and shadow on a transparent window, so the compositor's
-/// decorations would frame it in a rectangle: no border, shadow, blur behind the clear margin, dimming or
-/// inactive fade. No move/resize animation either, so growing for the library doesn't slide or stretch it.
-/// Hyprland has no per-window rounding toggle; with no border, shadow or blur there is nothing for it to round.
-pub fn plain_look_cmd(addr: &str) -> String {
-    const PROPS: [(&str, &str); 9] = [
+/// The window is the player's body: the compositor rounds it like the body (`radius` px, circular corners) and
+/// gives it the desktop's shadow, but no border, blur, dimming or inactive fade. No move/resize animation either,
+/// so growing for the library doesn't slide or stretch it.
+pub fn look_cmd(addr: &str, radius: u32) -> String {
+    let radius = radius.to_string();
+    let props = [
         ("no_anim", "true"), // "1" is accepted but does nothing; "true" works
         ("border_size", "0"),
-        ("no_shadow", "true"),
+        ("no_shadow", "false"),
+        ("rounding", radius.as_str()),
+        ("rounding_power", "2"),
         ("no_blur", "true"),
         ("no_dim", "true"),
         ("opacity", "1.0"),
@@ -113,7 +122,7 @@ pub fn plain_look_cmd(addr: &str) -> String {
         ("opacity_inactive", "1.0"),
         ("opacity_inactive_override", "true"),
     ];
-    let cmds: Vec<String> = PROPS.iter().map(|(p, v)| set_prop_cmd(addr, p, v)).collect();
+    let cmds: Vec<String> = props.iter().map(|(p, v)| set_prop_cmd(addr, p, v)).collect();
     format!("[[BATCH]]{}", cmds.join(";"))
 }
 
@@ -130,6 +139,14 @@ fn send(cmd: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("hyprland: {}", reply.trim())))
+    }
+}
+
+/// Turns the compositor's shadow on or off. Does nothing off Hyprland.
+pub fn set_shadow(on: bool) -> io::Result<()> {
+    match own() {
+        Some(c) => send(&shadow_cmd(&c.address, on)),
+        None => Ok(()),
     }
 }
 
@@ -152,13 +169,26 @@ pub fn resize_exact(w: u32, h: u32) -> io::Result<()> {
 /// Once our window is mapped (waiting up to 10 s: a cold start alone took 1.9 s in the Task 1 spike): drops the compositor's decorations
 /// (its opening animation has played by then) and gives it w×h around the centre a window rule placed it at.
 /// Blocks: run it on a thread of its own.
-pub fn fit_when_mapped(w: u32, h: u32) -> io::Result<()> {
+pub fn fit_when_mapped(w: u32, h: u32, radius: u32) -> io::Result<()> {
+    let done = fit(w, h, radius);
+    FITTED.store(true, Ordering::Relaxed);
+    done
+}
+
+static FITTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the first fit is over: until then the window's size is the window rules' and `fit_when_mapped`'s.
+pub fn fitted() -> bool {
+    FITTED.load(Ordering::Relaxed)
+}
+
+fn fit(w: u32, h: u32, radius: u32) -> io::Result<()> {
     if !available() {
         return Ok(());
     }
     for _ in 0..200 {
         if let Some(c) = own() {
-            send(&plain_look_cmd(&c.address))?;
+            send(&look_cmd(&c.address, radius))?;
             return if c.size == (w, h) { Ok(()) } else { send(&fit_cmd(&c, w, h)) };
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -168,12 +198,12 @@ pub fn fit_when_mapped(w: u32, h: u32) -> io::Result<()> {
 
 /// Grows or shrinks our window to w×h keeping its top-left corner, except that growing moves it left as far as it
 /// must to stay on its monitor, and shrinking moves it back by `shifted`. Returns how far it moved left (0 off
-/// Hyprland, where it does nothing).
-pub fn regrow(w: u32, h: u32, shifted: i32) -> io::Result<i32> {
+/// Hyprland, where it does nothing). The compositor's shadow is on afterwards if `shadow`.
+pub fn regrow(w: u32, h: u32, shifted: i32, shadow: bool) -> io::Result<i32> {
     let Some(c) = own() else { return Ok(0) };
     let area = request("j/monitors").ok().and_then(|j| usable_x(&j, c.monitor)).unwrap_or((i32::MIN / 2, i32::MAX / 2));
     let x = regrow_x(&c, w, area, shifted);
-    send(&regrow_cmd(&c, w, h, x))?;
+    send(&regrow_cmd(&c, w, h, x, shadow))?;
     Ok((c.at.0 - x).max(0))
 }
 
@@ -214,14 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn plain_look_drops_every_decoration() {
-        let cmd = plain_look_cmd("0xabc");
+    fn the_look_keeps_the_shadow_and_rounds_like_the_body() {
+        let cmd = look_cmd("0xabc", 45);
         assert!(cmd.starts_with("[[BATCH]]"));
         let sent: Vec<&str> = cmd.trim_start_matches("[[BATCH]]").split(';').collect();
         let want = [
             ("no_anim", "true"),
             ("border_size", "0"),
-            ("no_shadow", "true"),
+            ("no_shadow", "false"),
+            ("rounding", "45"),
+            ("rounding_power", "2"),
             ("no_blur", "true"),
             ("no_dim", "true"),
             ("opacity", "1.0"),
@@ -247,9 +279,11 @@ mod tests {
         // Hyprland's resize keeps the centre; the move in the same batch puts the corner back before it draws
         let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454), monitor: 0 };
         assert_eq!(
-            regrow_cmd(&c, 728, 454, 1274),
-            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313)
+            regrow_cmd(&c, 728, 454, 1274, true),
+            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313) + ";" + &shadow_cmd("0xabc", true)
         );
+        assert!(regrow_cmd(&c, 728, 454, 1274, false).ends_with(&shadow_cmd("0xabc", false)), "hidden while the body slides");
+        assert_eq!(shadow_cmd("0xabc", false), set_prop_cmd("0xabc", "no_shadow", "true"));
     }
 
     #[test]

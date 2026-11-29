@@ -25,7 +25,7 @@ Categories=AudioVideo;Audio;Player;
 
 ## Hyprland
 
-Add this to your window rules (Hyprland 0.57, Lua config). Spindle draws its own body on a transparent window, so the window must float and have no border, shadow, blur, dimming, rounding or open/close animation, and stay fully opaque when unfocused:
+Add this to your window rules (Hyprland 0.57, Lua config). The window is exactly the player's body, so it snaps to screen edges and other windows like any window and gets your usual shadow. It must float and have no border, blur, dimming or open/close animation, and stay fully opaque when unfocused:
 
 ```lua
 hl.window_rule({
@@ -33,16 +33,14 @@ hl.window_rule({
     match = { class = "^(spindle)$" },
     float = true,
     border_size = 0,
-    no_shadow = true,
     no_blur = true,
     no_dim = true,
-    rounding = 0,
     opacity = "1.0 override 1.0 override",
     no_anim = true,
 })
 ```
 
-Leave the size out: Spindle sets its own size (408×681, or 1092×681 expanded) once its window appears, and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle turns the same things off for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
+Leave the size and rounding out: Spindle sets its own size (336×609, or 1020×609 expanded) once its window appears, rounds the window like its body, hides the shadow while the library slides, and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle sets the same things for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
 
 ## Using it
 

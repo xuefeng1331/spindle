@@ -83,7 +83,7 @@ The builder measures these on the user's machine in the first milestone. If one 
 
 Mockups: `docs/mockups/`. These are the final screens from the brainstorm. Cover art isn't copied, so those images are blank.
 
-**Body.** Brushed anodized aluminium: a fine vertical brush texture over a 160° three-stop gradient, with an inner top highlight and a soft drop shadow. Rounded corners, radius 30. The window is transparent outside the body.
+**Body.** Brushed anodized aluminium: a fine vertical brush texture over a 160° three-stop gradient, with an inner top highlight. Rounded corners, radius 30. The window is exactly the body, so the compositor snaps its real edges and gives it the desktop's shadow, rounded like the body. (Changed 2026-11-29: the app drew its own shadow in a transparent margin, which Hyprland counted as window, leaving a 36 px gap wherever it snapped. Telling the compositor the visible part with xdg window geometry didn't help: Hyprland 0.57 still draws and snaps the whole surface.)
 
 **Colourways.** Eight, chosen in Settings. **Quartz White is the default.**
 
@@ -108,7 +108,7 @@ There is no separate dark mode. The body colour is the theme.
 
 **Type.** Barlow Semi Condensed (OFL, bundled) for all UI text. Chinese, Korean and emoji fall back to system fonts through fontconfig: Noto Sans CJK and Noto Color Emoji are installed. Times use tabular figures.
 
-**Pocket player geometry** (logical px; the window adds a margin for the shadow):
+**Pocket player geometry** (logical px; the window is the body):
 - body 224 × 406, padding 16, 22 px gap between screen and wheel;
 - screen 192 × 200;
 - record 104 px;
