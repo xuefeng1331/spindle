@@ -1,6 +1,8 @@
 //! The window: an iced application drawing the aluminium body, the record, the screen and the wheel.
 pub mod body;
+mod cut;
 mod draw;
+mod drawer;
 mod ime;
 pub mod geometry;
 pub mod keys;
@@ -47,9 +49,11 @@ pub struct App {
     /// The music folder typed by hand, when no folder chooser could open; and what was wrong with the last try.
     root_input: Option<String>,
     root_error: Option<String>,
-    /// The library screen is wanted; it shows once the window has grown (see `drawn_expanded`).
+    /// The library screen is wanted; the drawer slides toward it.
     expanded: bool,
-    window_size: Size,
+    drawer: drawer::Drawer,
+    /// The window has been asked for the library's size (and not since for the pocket's).
+    wide: bool,
     /// Focus the search field once the library screen is up.
     focus_search: bool,
     /// The library screen: the folder picked in its sidebar, the search, its results and selection.
@@ -263,7 +267,8 @@ fn new_app(
         root_input: None,
         root_error: None,
         expanded: resume.expanded,
-        window_size: Size::ZERO,
+        drawer: drawer::Drawer::default(),
+        wide: resume.expanded,
         focus_search: false,
         lib_folder: None,
         query: String::new(),
@@ -326,18 +331,8 @@ impl App {
         self.volume_shown = Some(Instant::now());
     }
 
-    /// The layout to draw. While the window changes size the old layout stays until the compositor has the new size,
-    /// so the pocket player never shows in the wrong place; at any other size (a window rule's) the wish decides.
-    fn drawn_expanded(&self) -> bool {
-        let (pw, ew) = (geometry::pocket_window().0, geometry::expanded_window().0);
-        match self.window_size.width {
-            w if (w - ew).abs() < 1.0 => true,
-            w if (w - pw).abs() < 1.0 => false,
-            _ => self.expanded,
-        }
-    }
-
-    /// Opens or closes the library screen: the window grows to the left so the pocket player stays where it is.
+    /// Opens or closes the library: the window grows to the right first, or shrinks once the body has slid in
+    /// (see `drawer`), so the pocket player never moves.
     fn toggle_expand(&mut self) -> Task<Message> {
         self.expanded = !self.expanded;
         self.resume.expanded = self.expanded;
@@ -345,7 +340,15 @@ impl App {
             self.screen = PocketScreen::NowPlaying;
             self.show_playing();
         }
-        let (w, h) = if self.expanded { geometry::expanded_window() } else { geometry::pocket_window() };
+        let grow = self.expanded && !self.wide;
+        self.drawer.turn(Instant::now(), self.expanded, !grow);
+        if grow { self.resize_window(true) } else { Task::none() }
+    }
+
+    /// Asks for the library's window size or the pocket's, keeping the top-left corner.
+    fn resize_window(&mut self, wide: bool) -> Task<Message> {
+        self.wide = wide;
+        let (w, h) = if wide { geometry::expanded_window() } else { geometry::pocket_window() };
         let (pw, ph) = geometry::screen_px((w, h));
         if let Err(e) = hypr::regrow(pw, ph) {
             eprintln!("spindle: can't resize the window: {e}");
@@ -356,7 +359,7 @@ impl App {
     /// Whether the library's list takes the wheel and the arrow keys: it's open, and no list on the pocket screen
     /// ("Add to playlist") has asked for them.
     fn lib_has_keys(&self) -> bool {
-        self.drawn_expanded() && !matches!(self.screen, PocketScreen::AddTo(_))
+        self.expanded && !matches!(self.screen, PocketScreen::AddTo(_))
     }
 
     fn act(&mut self, a: Action) -> Task<Message> {
@@ -393,7 +396,7 @@ impl App {
         match a {
             Action::ToggleExpand => return self.toggle_expand(),
             Action::Lyrics => {
-                self.show_lyrics = !self.show_lyrics || !self.drawn_expanded();
+                self.show_lyrics = !self.show_lyrics || !self.expanded;
                 if self.show_lyrics && !self.expanded {
                     return self.toggle_expand();
                 }
@@ -544,6 +547,7 @@ impl App {
             || self.held_while_playing.is_some()
             || self.volume_shown.is_some_and(|t| now - t < VOLUME_SHOWN)
             || now < self.busy_until
+            || self.drawer.moving()
     }
 }
 
@@ -666,17 +670,25 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::NameSubmitted => app.submit_name(),
         Message::Resized(size) => {
-            app.window_size = size;
-            if app.focus_search && app.drawn_expanded() {
-                app.focus_search = false;
-                return iced::widget::operation::focus(library_view::SEARCH);
+            if (size.width - geometry::expanded_window().0).abs() < 1.0 {
+                app.drawer.room(Instant::now());
             }
         }
         Message::Tick => app.save_now_and_then(),
         Message::Frame => {
-            app.frames.frame(Instant::now());
+            let now = Instant::now();
+            app.frames.frame(now);
             app.save_now_and_then();
             app.drain_vis();
+            let mut tasks = Vec::new();
+            if app.drawer.step(now) && !app.expanded {
+                tasks.push(app.resize_window(false));
+            }
+            if app.focus_search && app.expanded {
+                app.focus_search = false;
+                tasks.push(iced::widget::operation::focus(library_view::SEARCH));
+            }
+            return Task::batch(tasks);
         }
         Message::PerfDone => {
             let s = app.snap.unwrap_or_default();
@@ -704,7 +716,8 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
 
 fn view(app: &App) -> Element<'_, Message> {
     crate::perf::first_view();
-    let (colourway, expanded) = (app.settings.colourway, app.drawn_expanded());
+    let colourway = app.settings.colourway;
+    let open = app.drawer.at(Instant::now(), app.expanded);
     let pos = app.pos_secs();
     let label = app.now.and_then(|i| app.labels.get(&(app.library.tracks[i].path.clone(), colourway)));
     let (title, artist) = match (app.now, label) {
@@ -721,26 +734,35 @@ fn view(app: &App) -> Element<'_, Message> {
         accent: colourway.palette().accent,
         volume: app.volume_shown.filter(|t| t.elapsed() < VOLUME_SHOWN).map(|_| (app.volume, app.muted)),
         line: app.lyric_line(pos),
-        expanded,
     };
     let screen: Element<'_, Message> = if app.screen == PocketScreen::NowPlaying {
         let ring: Element<'_, Message> = if app.settings.visualizer && app.playing() {
-            record::ring(app.bands, colourway.palette().accent, expanded)
+            record::ring(app.bands, colourway.palette().accent)
         } else {
             iced::widget::Space::new().into()
         };
-        stack![nowplaying::view(np), ring, record::view(&app.pictures, label.map_or(&app.blank, |l| &l.image), record::record_angle(pos), pos, expanded)].into()
+        stack![nowplaying::view(np), ring, record::view(&app.pictures, label.map_or(&app.blank, |l| &l.image), record::record_angle(pos), pos)].into()
     } else {
         app.pocket_view()
     };
-    let library: Element<'_, Message> = if expanded { app.library_view() } else { iced::widget::Space::new().into() };
+    // kept while waiting for the window to grow, so the search can take focus
+    let library: Element<'_, Message> = if app.expanded || open > 0.0 { slid(app.library_view(), open) } else { iced::widget::Space::new().into() };
     stack![
-        canvas(body::BodyCanvas { colourway, expanded }).width(Length::Fill).height(Length::Fill),
+        canvas(body::BodyCanvas { colourway, open }).width(Length::Fill).height(Length::Fill),
         library,
         screen,
-        canvas(wheel::WheelWidget { colourway, expanded }).width(Length::Fill).height(Length::Fill),
+        canvas(wheel::WheelWidget { colourway, open }).width(Length::Fill).height(Length::Fill),
     ]
     .into()
+}
+
+/// The library screen's content slid out with the body's edge, its right side first, and cut to the part that shows.
+fn slid(content: Element<'_, Message>, open: f32) -> Element<'_, Message> {
+    let shown = geometry::library_shown(open);
+    // inside the 8 px bezel; a negative x leaves the content its full width to the left of the cut
+    let at = iced::Point::new(8.0 + shown.width - geometry::LIB_W, 8.0);
+    let piece = iced::widget::container(iced::widget::pin(content).position(at)).width(shown.width).height(shown.height);
+    iced::widget::pin(cut::cut(piece)).position(shown.position()).into()
 }
 
 /// `~/Music` rather than `/home/…/Music`.

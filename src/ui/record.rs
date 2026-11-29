@@ -93,7 +93,7 @@ pub fn label_px() -> u32 {
 
 /// The record placed on the now-playing screen: grooves, the label turned to `angle`, the fixed sheen, and a pad
 /// that turns a hand on the record into `Message::Grab` / `Message::Release`.
-pub fn view<'a>(pictures: &'a Pictures, label: &'a Handle, angle: f32, pos_secs: f64, expanded: bool) -> Element<'a, Message> {
+pub fn view<'a>(pictures: &'a Pictures, label: &'a Handle, angle: f32, pos_secs: f64) -> Element<'a, Message> {
     let size = Length::Fixed(g::RECORD);
     let label_size = Length::Fixed(g::RECORD * g::LABEL_FRAC);
     let disc = stack![
@@ -103,15 +103,15 @@ pub fn view<'a>(pictures: &'a Pictures, label: &'a Handle, angle: f32, pos_secs:
         image(&pictures.sheen).width(size).height(size),
         canvas(Pad { pos_secs }).width(size).height(size),
     ];
-    let at = g::record_centre(expanded) - Vector::new(g::RECORD / 2.0, g::RECORD / 2.0);
+    let at = g::record_centre() - Vector::new(g::RECORD / 2.0, g::RECORD / 2.0);
     container(disc).padding(Padding { top: at.y, left: at.x, ..Padding::ZERO }).into()
 }
 
 /// The visualizer: 48 bars around the record from radius 54 to 54 + 10·v, clipped to the inside of the screen
 /// (a full bar would reach 2 px into the bezel above the record).
-pub fn ring<'a>(bands: [f32; super::vis::BANDS], accent: Color, expanded: bool) -> Element<'a, Message> {
-    let c = g::record_centre(expanded);
-    let inner = super::draw::shrink(g::screen(expanded), 8.0);
+pub fn ring<'a>(bands: [f32; super::vis::BANDS], accent: Color) -> Element<'a, Message> {
+    let c = g::record_centre();
+    let inner = super::draw::shrink(g::screen(), 8.0);
     let square = Rectangle::new(c - Vector::new(64.0, 64.0), Size::new(128.0, 128.0));
     let area = square.intersection(&inner).unwrap_or(square);
     let ring = canvas(Ring { bands, accent, centre: c - Vector::new(area.x, area.y) }).width(area.width).height(area.height);

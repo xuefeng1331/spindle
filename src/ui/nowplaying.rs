@@ -66,7 +66,6 @@ pub struct NowPlaying {
     pub volume: Option<(f32, bool)>,
     /// The lyric line being sung, under the artist.
     pub line: Option<String>,
-    pub expanded: bool,
 }
 
 const SEMIBOLD: Font = Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..Font::DEFAULT };
@@ -108,7 +107,7 @@ pub fn view<'a>(np: NowPlaying) -> Element<'a, Message> {
     } else {
         Space::new().into()
     };
-    let panel = g::screen(np.expanded);
+    let panel = g::screen();
     let content = column![Space::new().height(Length::Fixed(g::RECORD + 8.0)), middle, Space::new().height(Length::Fill), bottom]
         .padding(Padding { top: 10.0, right: 10.0, bottom: 8.0, left: 10.0 })
         .width(Length::Fixed(panel.width - 16.0))

@@ -156,10 +156,11 @@ impl App {
             background: Some(ink(0.12).into()),
             ..Default::default()
         });
-        let content = column![search, row![self.sidebar(), divider, self.songs(accent)]]
+        // placed by the view, which slides it out with the body's edge
+        column![search, row![self.sidebar(), divider, self.songs(accent)]]
             .width(Length::Fixed(panel.width))
-            .height(Length::Fixed(panel.height));
-        container(content).padding(Padding { top: panel.y, left: panel.x, ..Padding::ZERO }).into()
+            .height(Length::Fixed(panel.height))
+            .into()
     }
 
     fn sidebar(&self) -> Element<'_, Message> {

@@ -13,13 +13,14 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 pub struct BodyCanvas {
     pub colourway: Colourway,
-    pub expanded: bool,
+    /// How far the library is out, 0 to 1.
+    pub open: f32,
 }
 
 #[derive(Default)]
 pub struct State {
     cache: canvas::Cache,
-    drawn: Cell<Option<(Colourway, bool)>>,
+    drawn: Cell<Option<(Colourway, u32)>>,
 }
 
 impl canvas::Program<Message> for BodyCanvas {
@@ -28,45 +29,70 @@ impl canvas::Program<Message> for BodyCanvas {
     fn update(&self, _: &mut State, event: &Event, bounds: Rectangle, cursor: Cursor) -> Option<canvas::Action<Message>> {
         let Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) = event else { return None };
         let p = cursor.position_in(bounds)?;
-        if g::grip(self.expanded).contains(p) {
+        if g::grip(self.open).contains(p) {
             return Some(canvas::Action::publish(Message::Key(Action::ToggleExpand)).and_capture());
         }
-        g::drags_window(p, self.expanded).then(|| canvas::Action::publish(Message::Drag).and_capture())
+        g::drags_window(p, self.open).then(|| canvas::Action::publish(Message::Drag).and_capture())
     }
 
     fn mouse_interaction(&self, _: &State, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {
         match cursor.position_in(bounds) {
-            Some(p) if g::grip(self.expanded).contains(p) => mouse::Interaction::Pointer,
+            Some(p) if g::grip(self.open).contains(p) => mouse::Interaction::Pointer,
             _ => mouse::Interaction::None,
         }
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
-        let key = (self.colourway, self.expanded);
+        let key = (self.colourway, self.open.to_bits());
         if state.drawn.replace(Some(key)) != Some(key) {
             state.cache.clear();
         }
-        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.expanded))]
+        vec![state.cache.draw(renderer, bounds.size(), |f| paint(f, self.colourway, self.open))]
     }
 }
 
-fn paint(f: &mut Frame, colourway: Colourway, expanded: bool) {
-    let body = g::body(expanded);
+fn paint(f: &mut Frame, colourway: Colourway, open: f32) {
+    let body = g::body(open);
     let p = colourway.palette();
     shadow(f, body);
     f.fill(&rounded(body, BODY_RADIUS), linear(body, 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
     brush(f, body, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
     edges(f, body);
-    grip(f, expanded, colourway.is_light());
-    let mut screens = vec![g::screen(expanded)];
-    if expanded {
-        screens.push(g::library());
+    grip(f, open, colourway.is_light());
+    bezel(f, g::screen(), f32::MIN);
+    let shown = g::library_shown(open);
+    if shown.width > 0.0 {
+        // the library screen comes out with the edge, its right side first, from under the column's edge
+        bezel(f, Rectangle { x: shown.x + shown.width - g::LIB_W, ..g::library() }, shown.x);
     }
-    for s in screens {
-        f.fill(&rounded(s, 10.0), SCREEN_BEZEL);
-        let panel = shrink(s, 8.0);
-        f.fill(&rounded(panel, 5.0), linear(panel, 180.0, &[(0.0, SCREEN_TOP), (1.0, SCREEN_BOTTOM)]));
+}
+
+/// A screen's dark bezel and its blank LCD panel, with anything left of `cut` not drawn.
+fn bezel(f: &mut Frame, s: Rectangle, cut: f32) {
+    if let Some(p) = cut_rounded(s, 10.0, cut) {
+        f.fill(&p, SCREEN_BEZEL);
     }
+    let panel = shrink(s, 8.0);
+    if let Some(p) = cut_rounded(panel, 5.0, cut) {
+        f.fill(&p, linear(panel, 180.0, &[(0.0, SCREEN_TOP), (1.0, SCREEN_BOTTOM)]));
+    }
+}
+
+/// The part of `r` right of `x`: square where it was cut, rounded elsewhere.
+fn cut_rounded(r: Rectangle, radius: f32, x: f32) -> Option<Path> {
+    let (part, cut) = right_of(r, x)?;
+    let left = if cut { 0.0 } else { radius };
+    let radii = iced::border::Radius { top_left: left, bottom_left: left, top_right: radius, bottom_right: radius };
+    Some(Path::rounded_rectangle(part.position(), part.size(), radii))
+}
+
+/// The part of `r` right of `x`, and whether anything was cut away.
+fn right_of(r: Rectangle, x: f32) -> Option<(Rectangle, bool)> {
+    let right = r.x + r.width;
+    if x >= right {
+        return None;
+    }
+    Some(if x <= r.x { (r, false) } else { (Rectangle { x, width: right - x, ..r }, true) })
 }
 
 /// The mockup's `0 18px 30px -14px rgba(20,25,35,.5)`: a box 14 px smaller than the body, 18 px lower, blurred.
@@ -77,10 +103,10 @@ fn shadow(f: &mut Frame, body: Rectangle) {
     blurred(f, Color::from_rgba8(20, 25, 35, 0.5), 11.0, room, |e| rounded(grow(core, e), (16.0 + e).max(0.0)));
 }
 
-/// A short slot engraved by the left edge, the handle that opens the library: a shaded groove with a lit lower lip.
-fn grip(f: &mut Frame, expanded: bool, light: bool) {
-    let g = g::grip(expanded);
-    let slot = Rectangle { x: g.x + 8.0, y: g.y + 17.0, width: 3.0, height: 26.0 };
+/// A short slot engraved by the right edge, the handle that opens the library: a shaded groove with a lit lip.
+fn grip(f: &mut Frame, open: f32, light: bool) {
+    let g = g::grip(open);
+    let slot = Rectangle { x: g.x - 1.0, y: g.y + 17.0, width: 3.0, height: 26.0 };
     let shade = if light { 0.16 } else { 0.32 };
     f.fill(&rounded(slot, 1.5), Color::from_rgba(0.0, 0.0, 0.0, shade));
     let lip = Rectangle { x: slot.x + 3.0, ..slot };
@@ -128,4 +154,18 @@ fn side(r: Rectangle, radius: f32, top: bool) -> Path {
             arc(b, Point::new(l, y), FRAC_PI_2, PI - FRAC_PI_4);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::Point;
+
+    #[test]
+    fn a_screen_coming_out_shows_only_its_right_part() {
+        let r = Rectangle::new(Point::new(100.0, 40.0), Size::new(440.0, 374.0));
+        assert_eq!(right_of(r, 50.0), Some((r, false)), "all of it");
+        assert_eq!(right_of(r, 500.0), Some((Rectangle::new(Point::new(500.0, 40.0), Size::new(40.0, 374.0)), true)));
+        assert_eq!(right_of(r, 540.0), None, "none of it yet");
+    }
 }

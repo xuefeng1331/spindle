@@ -42,7 +42,7 @@ hl.window_rule({
 })
 ```
 
-Leave the size out: Spindle sets its own size (408×681, or 1092×681 expanded) once its window appears, and grows to the left so the pocket part stays where you put it. Without the rule, Spindle turns the same things off for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
+Leave the size out: Spindle sets its own size (408×681, or 1092×681 expanded) once its window appears, and opens the library to the right so the pocket part stays where you put it. Without the rule, Spindle turns the same things off for its own window over IPC, but you may see Hyprland's border for a moment when it opens.
 
 ## Using it
 

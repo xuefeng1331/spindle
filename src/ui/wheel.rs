@@ -161,7 +161,8 @@ fn angle(x: f32, y: f32) -> f64 {
 /// The drawn wheel. It lives in a full-window layer and draws itself around `geometry::wheel_centre`.
 pub struct WheelWidget {
     pub colourway: Colourway,
-    pub expanded: bool,
+    /// How far the library is out, 0 to 1: it scrolls itself.
+    pub open: f32,
 }
 
 #[derive(Default)]
@@ -175,7 +176,7 @@ pub struct State {
     since: Option<Instant>,
     face: canvas::Cache,
     dots: canvas::Cache,
-    drawn: Cell<Option<(Colourway, bool)>>,
+    drawn: Cell<Option<Colourway>>,
     dots_at: Cell<f32>,
 }
 
@@ -193,7 +194,7 @@ impl canvas::Program<Message> for WheelWidget {
 
     fn update(&self, st: &mut State, event: &Event, bounds: Rectangle, cursor: Cursor) -> Option<canvas::Action<Message>> {
         let now = Instant::now();
-        let c = g::wheel_centre(self.expanded) + (bounds.position() - Point::ORIGIN);
+        let c = g::wheel_centre() + (bounds.position() - Point::ORIGIN);
         let rel = |p: Point| (p.x - c.x, p.y - c.y);
         let turned = |st: &mut State, n: i32| {
             st.turn(n, now);
@@ -220,7 +221,7 @@ impl canvas::Program<Message> for WheelWidget {
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let p = cursor.position_over(bounds)?;
                 // the library list scrolls itself; everywhere else on the body turns the wheel
-                if !g::in_rounded(g::body(self.expanded), g::BODY_RADIUS, p) || (self.expanded && g::library().contains(p)) {
+                if !g::in_rounded(g::body(self.open), g::BODY_RADIUS, p) || g::library_shown(self.open).contains(p) {
                     return None;
                 }
                 // scrolling down turns the wheel clockwise, like moving down a list
@@ -249,8 +250,7 @@ impl canvas::Program<Message> for WheelWidget {
     }
 
     fn draw(&self, st: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
-        let key = (self.colourway, self.expanded);
-        if st.drawn.replace(Some(key)) != Some(key) {
+        if st.drawn.replace(Some(self.colourway)) != Some(self.colourway) {
             st.face.clear();
             st.dots.clear();
         }
@@ -258,7 +258,7 @@ impl canvas::Program<Message> for WheelWidget {
             st.dots.clear();
         }
         let p = self.colourway.palette();
-        let c = g::wheel_centre(self.expanded);
+        let c = g::wheel_centre();
         vec![
             st.face.draw(renderer, bounds.size(), |f| face(f, c, &p, self.colourway.is_light())),
             st.dots.draw(renderer, bounds.size(), |f| dots(f, c, p.ink, st.shown)),
@@ -266,7 +266,7 @@ impl canvas::Program<Message> for WheelWidget {
     }
 
     fn mouse_interaction(&self, st: &State, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {
-        let over = cursor.position_over(bounds).is_some_and(|p| p.distance(g::wheel_centre(self.expanded) + (bounds.position() - Point::ORIGIN)) <= WHEEL_R);
+        let over = cursor.position_over(bounds).is_some_and(|p| p.distance(g::wheel_centre() + (bounds.position() - Point::ORIGIN)) <= WHEEL_R);
         match () {
             _ if st.gesture.is_dragging() => mouse::Interaction::Grabbing,
             _ if over => mouse::Interaction::Pointer,

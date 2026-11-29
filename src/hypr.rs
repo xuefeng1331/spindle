@@ -61,10 +61,10 @@ pub fn resize_cmd(addr: &str, w: u32, h: u32) -> String {
     format!(r#"dispatch hl.dsp.window.resize({{ x = {w}, y = {h}, "exact", window = "address:{addr}" }})"#)
 }
 
-/// Resizes to w×h and moves so the right edge stays put, in one batch so both land in the same frame.
+/// Resizes to w×h keeping the top-left corner (Hyprland's resize keeps the centre), in one batch so both land in
+/// the same frame: an old picture Hyprland shows until the new one comes is then still in the right place.
 pub fn regrow_cmd(c: &Client, w: u32, h: u32) -> String {
-    let x = c.at.0 + c.size.0 as i32 - w as i32;
-    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
+    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, c.at.0, c.at.1))
 }
 
 /// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
@@ -219,11 +219,12 @@ mod tests {
     }
 
     #[test]
-    fn grow_left_keeps_the_right_edge() {
+    fn regrow_keeps_the_top_left_corner() {
+        // Hyprland's resize keeps the centre; the move in the same batch puts the corner back before it draws
         let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454) };
         assert_eq!(
             regrow_cmd(&c, 728, 454),
-            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 818, 313)
+            "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313)
         );
     }
 }

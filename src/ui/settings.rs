@@ -190,7 +190,7 @@ impl App {
 
     /// The music folder typed by hand: the field, and a hint or what went wrong.
     pub(super) fn root_view(&self) -> Element<'_, Message> {
-        let panel = g::screen(self.expanded);
+        let panel = g::screen();
         let typed = self.root_input.as_deref().unwrap_or_default();
         let note = self.root_error.clone().unwrap_or_else(|| "Enter saves. Esc cancels.".into());
         let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };

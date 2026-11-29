@@ -89,8 +89,8 @@ pub const ROW_H: f32 = 22.0;
 pub const VISIBLE: usize = 8;
 
 /// A list on the pocket screen: `len` rows, built only for the ones in view.
-pub fn list<'a>(len: usize, row_at: impl Fn(usize) -> Row, cursor: ListCursor, accent: Color, expanded: bool, empty: String) -> Element<'a, Message> {
-    let panel = g::screen(expanded);
+pub fn list<'a>(len: usize, row_at: impl Fn(usize) -> Row, cursor: ListCursor, accent: Color, empty: String) -> Element<'a, Message> {
+    let panel = g::screen();
     let (w, h) = (panel.width - 16.0, panel.height - 16.0);
     let body: Element<'a, Message> = if len == 0 {
         container(text(empty).size(12).color(Color { a: 0.6, ..SCREEN_TEXT }).center()).center(Length::Fill).padding(12).into()
@@ -231,14 +231,14 @@ impl App {
                     value: if matches!(menu_items()[i], "Folders" | "Playlists" | "Settings") { "›".into() } else { String::new() },
                     strong: false,
                 };
-                list(menu_items().len(), row, cursor, accent, expanded, String::new())
+                list(menu_items().len(), row, cursor, accent, String::new())
             }
             PocketScreen::Folders => {
                 let row = |i: usize| {
                     let f = &lib.folders[i];
                     Row { text: self.fit(&f.path, &f.name), value: f.tracks.len().to_string(), strong: self.now.is_some_and(|n| f.tracks.contains(&n)) }
                 };
-                list(lib.folders.len(), row, cursor, accent, expanded, no_songs)
+                list(lib.folders.len(), row, cursor, accent, no_songs)
             }
             PocketScreen::Folder(fi) => {
                 let tracks = lib.folders.get(fi).map_or(&[][..], |f| &f.tracks[..]);
@@ -247,12 +247,12 @@ impl App {
                     let value = if self.unplayable.contains(&n) { "Can't play".into() } else { nowplaying::clock(t.duration_secs) };
                     Row { text: self.fit(&t.path, &t.title), value, strong: self.now == Some(n) }
                 };
-                list(tracks.len(), row, cursor, accent, expanded, no_songs)
+                list(tracks.len(), row, cursor, accent, no_songs)
             }
             PocketScreen::Settings if self.root_input.is_some() => self.root_view(),
             PocketScreen::Settings => {
                 let row = |i: usize| Row { text: settings::ROWS[i].label().into(), value: self.setting_value(settings::ROWS[i]), strong: false };
-                list(settings::ROWS.len(), row, cursor, accent, expanded, String::new())
+                list(settings::ROWS.len(), row, cursor, accent, String::new())
             }
             PocketScreen::Playlists | PocketScreen::AddTo(_) => {
                 // the picker has no heading: its rows say what they do
@@ -261,9 +261,9 @@ impl App {
                     Some(p) => Row { text: if adding { format!("Add to {}", p.name) } else { p.name.clone() }, value: p.paths.len().to_string(), strong: false },
                     None => new_row(),
                 };
-                list(self.playlists.len() + 1, row, cursor, accent, expanded, String::new())
+                list(self.playlists.len() + 1, row, cursor, accent, String::new())
             }
-            PocketScreen::Playlist(p) if self.confirm_delete == Some(p) => list(0, |_| new_row(), cursor, accent, expanded, delete_question(&self.playlists[p].name)),
+            PocketScreen::Playlist(p) if self.confirm_delete == Some(p) => list(0, |_| new_row(), cursor, accent, delete_question(&self.playlists[p].name)),
             PocketScreen::Playlist(pi) => {
                 let (p, songs) = (&self.playlists[pi], &self.playlist_songs[pi]);
                 let row = |i: usize| {
@@ -275,7 +275,7 @@ impl App {
                     };
                     Row { text: self.entry_title(p, i, n, false), value, strong: n.is_some() && self.now == n }
                 };
-                list(songs.len(), row, cursor, accent, expanded, "No songs yet.\nPress a on a song to add it here.".into())
+                list(songs.len(), row, cursor, accent, "No songs yet.\nPress a on a song to add it here.".into())
             }
             PocketScreen::NowPlaying => Space::new().into(),
         }

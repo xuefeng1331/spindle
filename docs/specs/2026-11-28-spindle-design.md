@@ -130,7 +130,7 @@ There is no separate dark mode. The body colour is the theme.
   - **On Quartz White: label #F4F3EF with black type (#1A1C20).**
 
 **Expanded (library) view.**
-- The body widens and a library screen (440 × 374) appears to the left of the unchanged pocket player.
+- The body widens to the right and a library screen (440 × 374) slides out beside the unchanged pocket player. (Changed 2026-11-29 from "to the left": growing left meant moving the window, and Hyprland shows the old picture in the new place for a frame or two before the app's new one arrives.)
 - The library screen holds:
   - a search field ("Search 142 songs");
   - a sidebar with **Folders** (name and count) and **Playlists** (+ New playlist);
@@ -148,7 +148,7 @@ There is no separate dark mode. The body colour is the theme.
 **Pocket menu.**
 - ≡ on the now-playing screen opens a short list on the pocket screen, browsed with the wheel: Library (expands), Folders, Playlists, Shuffle all, Settings.
 - Folders and Playlists can be browsed right there without expanding.
-- With a mouse, a small grip on the body's left edge also expands or collapses the library.
+- With a mouse, a small grip on the body's right edge also expands or collapses the library.
 
 **Grabbing the record.**
 - Pointer down on the record grabs it. Its angle maps to the play position: one turn = 1.8 s of audio. Moving it as fast as it spins plays at normal speed, and backwards plays in reverse.
@@ -246,7 +246,7 @@ UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume
 **Hyprland window.**
 - Set an app id so the user can add `windowrule = float` for it; ship the rule in the README.
 - No title bar. Dragging the body moves the window (`xdg_toplevel.move`).
-- When expanding, the window grows. Wayland clients can't move themselves, so on Hyprland the app keeps the pocket player in place through the Hyprland IPC socket (move the window left by the width it gained). On other compositors it grows to the right.
+- When expanding, the window grows to the right with its top-left corner held (on Hyprland through the IPC socket, whose resize otherwise keeps the centre), then the body slides out inside it over 240 ms. Collapsing slides the body in first and shrinks the window last. Either way an old picture the compositor shows for a frame is in the right place.
 
 ## Testing
 

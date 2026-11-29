@@ -147,7 +147,7 @@ impl App {
         match n.then_add {
             Some(song) => self.add_to(p, song),
             // a new playlist opens, ready for songs
-            None if n.renaming.is_none() && self.drawn_expanded() => self.show_playlist(p),
+            None if n.renaming.is_none() && self.expanded => self.show_playlist(p),
             None => {}
         }
     }
@@ -206,7 +206,7 @@ impl App {
         let heading = if n.renaming.is_some() { "Rename playlist" } else { "New playlist" };
         let note = n.error.clone().unwrap_or_else(|| "Enter saves. Esc cancels.".into());
         let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
-        let panel = g::screen(self.expanded);
+        let panel = g::screen();
         let content = column![text(heading).size(12).font(semibold), self.name_field(), text(note).size(10.5).color(Color { a: 0.65, ..SCREEN_TEXT })]
             .spacing(8)
             .padding(10)
