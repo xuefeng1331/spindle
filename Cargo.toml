@@ -11,7 +11,7 @@ crossbeam-channel = "0.5"
 dirs = "7"
 cosmic-text = "0.15"
 ebur128 = "0.1"
-iced = { version = "0.14", features = ["canvas", "image"] }
+iced = { version = "0.14", features = ["advanced", "canvas", "image"] }
 image = "0.25"
 libc = "0.2"
 lofty = "0.25"

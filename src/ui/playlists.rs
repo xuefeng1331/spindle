@@ -223,6 +223,6 @@ impl App {
             .size(12)
             .padding(0)
             .style(library_view::input_style(self.settings.colourway.palette().accent));
-        container(input).padding([4.0, 6.0]).style(library_view::field_box).into()
+        container(super::ime::field(input)).padding([4.0, 6.0]).style(library_view::field_box).into()
     }
 }

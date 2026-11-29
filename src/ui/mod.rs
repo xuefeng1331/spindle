@@ -1,6 +1,7 @@
 //! The window: an iced application drawing the aluminium body, the record, the screen and the wheel.
 pub mod body;
 mod draw;
+mod ime;
 pub mod geometry;
 pub mod keys;
 pub mod label;

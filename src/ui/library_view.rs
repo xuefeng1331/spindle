@@ -148,7 +148,7 @@ impl App {
             .size(12)
             .padding(0)
             .style(input_style(accent));
-        let search = container(row![text("⌕").size(12).color(ink(0.5)), input].spacing(6).align_y(Vertical::Center))
+        let search = container(row![text("⌕").size(12).color(ink(0.5)), super::ime::field(input)].spacing(6).align_y(Vertical::Center))
             .padding([5.0, 8.0])
             .style(field_box);
         let search = container(search).padding(Padding { top: 9.0, right: 9.0, bottom: 6.0, left: 9.0 });
