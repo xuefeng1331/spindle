@@ -1,0 +1,172 @@
+//! MPRIS: Spindle as a media player on the session bus, so YukiShell's bar and lock screen show the song and the
+//! media keys (playerctl) control it.
+use crossbeam_channel::Sender;
+use iced::futures::channel::mpsc;
+use iced::futures::executor::LocalPool;
+use iced::futures::{StreamExt, future};
+use mpris_server::{Metadata, PlaybackStatus, Player, Time};
+use std::path::PathBuf;
+
+/// What the bar and lock screen show for the song.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MprisMeta {
+    pub title: String,
+    pub artist: Option<String>,
+    /// The cached cover picture.
+    pub art: Option<PathBuf>,
+    pub length_secs: f64,
+    pub track_id: u64,
+}
+
+/// A control from the bar, the lock screen or a media key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MprisCmd {
+    PlayPause,
+    Play,
+    Pause,
+    Next,
+    Previous,
+    /// Seconds forward (negative: back).
+    Seek(f64),
+    SetPosition(f64),
+}
+
+enum Update {
+    Meta(MprisMeta),
+    Playing(bool),
+    Position(f64),
+    Seeked(f64),
+}
+
+/// Spindle's side of the player, which runs on a thread of its own. Calls never block.
+pub struct MprisHandle {
+    tx: mpsc::UnboundedSender<Update>,
+}
+
+impl MprisHandle {
+    pub fn set_meta(&self, m: MprisMeta) {
+        let _ = self.tx.unbounded_send(Update::Meta(m));
+    }
+
+    pub fn set_playing(&self, playing: bool) {
+        let _ = self.tx.unbounded_send(Update::Playing(playing));
+    }
+
+    /// Where playback is (read by the bar when it asks; no signal).
+    pub fn set_position(&self, secs: f64) {
+        let _ = self.tx.unbounded_send(Update::Position(secs));
+    }
+
+    /// Playback jumped (a seek): tells listeners at once.
+    pub fn seeked(&self, secs: f64) {
+        let _ = self.tx.unbounded_send(Update::Seeked(secs));
+    }
+}
+
+fn time(secs: f64) -> Time {
+    Time::from_micros((secs.max(0.0) * 1e6) as i64)
+}
+
+fn metadata(m: MprisMeta) -> Metadata {
+    let mut b = Metadata::builder().title(m.title).length(time(m.length_secs));
+    if let Ok(id) = mpris_server::TrackId::try_from(format!("/org/spindle/track/{}", m.track_id)) {
+        b = b.trackid(id);
+    }
+    if let Some(a) = m.artist {
+        b = b.artist([a]);
+    }
+    if let Some(art) = m.art {
+        b = b.art_url(format!("file://{}", art.display()));
+    }
+    b.build()
+}
+
+/// Puts Spindle on the session bus as `org.mpris.MediaPlayer2.spindle`; controls arrive on `to_ui`. Without a bus
+/// the thread logs why and ends, and the handle's calls go nowhere.
+pub fn spawn(to_ui: Sender<MprisCmd>) -> MprisHandle {
+    let (tx, mut rx) = mpsc::unbounded();
+    let thread = std::thread::Builder::new().name("spindle-mpris".into()).spawn(move || {
+        LocalPool::new().run_until(async move {
+            let built = Player::builder("spindle")
+                .identity("Spindle")
+                .desktop_entry("spindle")
+                .can_play(true)
+                .can_pause(true)
+                .can_go_next(true)
+                .can_go_previous(true)
+                .can_seek(true)
+                .can_control(true)
+                .build()
+                .await;
+            let player = match built {
+                Ok(p) => p,
+                Err(e) => return eprintln!("spindle: no media player on the session bus: {e}"),
+            };
+            let on = |cmd: MprisCmd| {
+                let to_ui = to_ui.clone();
+                move |_: &Player| {
+                    let _ = to_ui.send(cmd);
+                }
+            };
+            player.connect_play_pause(on(MprisCmd::PlayPause));
+            player.connect_play(on(MprisCmd::Play));
+            player.connect_pause(on(MprisCmd::Pause));
+            player.connect_next(on(MprisCmd::Next));
+            player.connect_previous(on(MprisCmd::Previous));
+            let ui = to_ui.clone();
+            player.connect_seek(move |_, by| {
+                let _ = ui.send(MprisCmd::Seek(by.as_micros() as f64 / 1e6));
+            });
+            let ui = to_ui.clone();
+            player.connect_set_position(move |_, _, at| {
+                let _ = ui.send(MprisCmd::SetPosition(at.as_micros() as f64 / 1e6));
+            });
+            let updates = async {
+                while let Some(u) = rx.next().await {
+                    let sent = match u {
+                        Update::Meta(m) => player.set_metadata(metadata(m)).await,
+                        Update::Playing(p) => player.set_playback_status(if p { PlaybackStatus::Playing } else { PlaybackStatus::Paused }).await,
+                        Update::Position(secs) => Ok(player.set_position(time(secs))),
+                        Update::Seeked(secs) => {
+                            player.set_position(time(secs));
+                            player.seeked(time(secs)).await
+                        }
+                    };
+                    if let Err(e) = sent {
+                        eprintln!("spindle: media player update failed: {e}");
+                    }
+                }
+            };
+            future::join(player.run(), updates).await;
+        });
+    });
+    if let Err(e) = thread {
+        eprintln!("spindle: no media player thread: {e}");
+    }
+    MprisHandle { tx }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::Duration;
+
+    #[test]
+    #[ignore = "needs its own session bus: dbus-run-session -- cargo test --lib mpris -- --ignored"]
+    fn playerctl_sees_spindle() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let h = spawn(tx);
+        h.set_meta(MprisMeta { title: "Sine A".into(), artist: Some("Spindle tests".into()), art: None, length_secs: 2.0, track_id: 1 });
+        h.set_playing(true);
+        std::thread::sleep(Duration::from_millis(300));
+        let out = Command::new("playerctl").args(["-p", "spindle", "metadata", "title"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "Sine A");
+        let status = Command::new("playerctl").args(["-p", "spindle", "status"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "Playing");
+        Command::new("playerctl").args(["-p", "spindle", "pause"]).status().unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::Pause));
+        Command::new("playerctl").args(["-p", "spindle", "position", "30"]).status().unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)), Ok(MprisCmd::SetPosition(30.0)));
+    }
+}

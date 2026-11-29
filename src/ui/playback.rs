@@ -105,6 +105,12 @@ impl App {
 
     /// A new song: its label and its lyrics, both made in the background.
     fn song_changed(&mut self, i: usize) -> Task<Message> {
+        if let Some(m) = &self.mpris {
+            let t = &self.library.tracks[i];
+            let art = t.cover_key.as_ref().map(|k| self.paths.cache.join("covers").join(format!("{k}.png"))).filter(|p| p.exists());
+            self.track_serial += 1;
+            m.set_meta(crate::mpris::MprisMeta { title: t.title.clone(), artist: t.artist.clone(), art, length_secs: t.duration_secs, track_id: self.track_serial });
+        }
         Task::batch([self.label_for(i), self.lyrics_for(i)])
     }
 
@@ -232,7 +238,11 @@ impl App {
 
     pub(super) fn seek(&mut self, secs: f64) -> Task<Message> {
         let end = self.length_secs();
-        self.send(Command::Seek(if end > 0.0 { secs.clamp(0.0, end) } else { secs.max(0.0) }));
+        let to = if end > 0.0 { secs.clamp(0.0, end) } else { secs.max(0.0) };
+        self.send(Command::Seek(to));
+        if let Some(m) = &self.mpris {
+            m.seeked(to);
+        }
         self.busy();
         Task::none()
     }

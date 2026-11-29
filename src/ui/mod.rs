@@ -17,6 +17,7 @@ pub mod wheel;
 use crate::audio::engine::{Command, Engine, EngineEvent, Snapshot};
 use crate::config::{Paths, ResumeState, Settings, load};
 use crate::hypr;
+use crate::mpris::{MprisCmd, MprisHandle};
 use crate::library::{Library, cache};
 use crate::queue::Queue;
 use iced::futures::channel::mpsc;
@@ -90,6 +91,13 @@ pub struct App {
     show_lyrics: bool,
     /// The lyric lines cut to fit the pocket screen.
     lyric_fitted: Vec<String>,
+    /// The media player on the session bus, its controls, and what it was last told.
+    mpris: Option<MprisHandle>,
+    mpris_rx: crossbeam_channel::Receiver<MprisCmd>,
+    mpris_playing: Option<bool>,
+    mpris_pos_at: Instant,
+    /// Counts songs started, for MPRIS track ids.
+    track_serial: u64,
     spectrum: vis::Spectrum,
     bands: [f32; vis::BANDS],
     volume_shown: Option<Instant>,
@@ -132,6 +140,8 @@ pub enum Message {
     LibScroll(f32),
     LibFolder(usize),
     LibPlaylist(usize),
+    /// A control from the bar, the lock screen or a media key.
+    Mpris(MprisCmd),
     /// A song's lyrics were looked up, and their lines fitted to the pocket screen.
     Lyrics(PathBuf, crate::lyrics::Found, Vec<String>),
     /// A right-click on a row of the pocket list or of the library: add its song to a playlist.
@@ -199,6 +209,7 @@ fn boot() -> (App, Task<Message>) {
         .filter(|l| l.root == settings.music_root)
         .unwrap_or_else(|| Library::new(settings.music_root.clone(), Vec::new(), Vec::new()));
     let engine = Engine::start().inspect_err(|e| eprintln!("spindle: no audio output: {e}")).ok();
+    let (mpris_tx, mpris_rx) = crossbeam_channel::unbounded();
     let blank = record::handle(label::render_printed("", None, &settings.colourway.palette(), record::label_px()));
     let mut app = App {
         paths,
@@ -238,6 +249,11 @@ fn boot() -> (App, Task<Message>) {
         lyrics: None,
         show_lyrics: false,
         lyric_fitted: Vec::new(),
+        mpris: Some(crate::mpris::spawn(mpris_tx)),
+        mpris_rx,
+        mpris_playing: None,
+        mpris_pos_at: Instant::now(),
+        track_serial: 0,
         spectrum: vis::Spectrum::new(crate::audio::output::RATE),
         bands: [0.0; vis::BANDS],
         volume_shown: None,
@@ -422,6 +438,34 @@ impl App {
         }
     }
 
+    /// Tells the media player whether we're playing, and where, once a second while playing.
+    fn sync_mpris(&mut self) {
+        let Some(m) = &self.mpris else { return };
+        let playing = self.playing();
+        let now = Instant::now();
+        if self.mpris_playing != Some(playing) {
+            self.mpris_playing = Some(playing);
+            m.set_playing(playing);
+        } else if !playing || now - self.mpris_pos_at < Duration::from_secs(1) {
+            return;
+        }
+        self.mpris_pos_at = now;
+        m.set_position(self.pos_secs());
+    }
+
+    fn on_mpris(&mut self, cmd: MprisCmd) -> Task<Message> {
+        match cmd {
+            MprisCmd::PlayPause => self.play_pause(),
+            MprisCmd::Play if !self.playing() => self.play_pause(),
+            MprisCmd::Pause if self.playing() => self.play_pause(),
+            MprisCmd::Play | MprisCmd::Pause => Task::none(),
+            MprisCmd::Next => self.next(),
+            MprisCmd::Previous => self.prev(),
+            MprisCmd::Seek(by) => self.seek(self.pos_secs() + by),
+            MprisCmd::SetPosition(at) => self.seek(at),
+        }
+    }
+
     fn animating(&self) -> bool {
         let now = Instant::now();
         self.snap.is_some_and(|s| s.playing || s.rate != 0.0)
@@ -432,6 +476,12 @@ impl App {
 }
 
 fn update(app: &mut App, message: Message) -> Task<Message> {
+    let task = handle(app, message);
+    app.sync_mpris();
+    task
+}
+
+fn handle(app: &mut App, message: Message) -> Task<Message> {
     app.snap = app.engine.as_ref().map(Engine::snapshot);
     match message {
         Message::Drag => return window::latest().and_then(window::drag),
@@ -469,6 +519,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Seek(secs) => return app.seek(secs),
         Message::Key(a) => return app.act(a),
+        Message::Mpris(cmd) => return app.on_mpris(cmd),
         Message::Engine(ev) => return app.on_engine(ev),
         Message::Label(l) => {
             app.labels.insert((l.path.clone(), l.colourway), l);
@@ -609,20 +660,21 @@ pub(crate) fn home_relative(p: &std::path::Path) -> String {
     }
 }
 
-/// The engine's event channel, as a subscription's identity (there is only ever one engine).
-struct Events(crossbeam_channel::Receiver<EngineEvent>);
+/// A channel from another thread (the engine's events, the media player's controls), as a subscription's identity:
+/// there is only ever one of each, so its name is enough.
+struct Feed<T>(&'static str, crossbeam_channel::Receiver<T>);
 
-impl Hash for Events {
+impl<T> Hash for Feed<T> {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        "spindle-engine-events".hash(h);
+        self.0.hash(h);
     }
 }
 
-/// Moves engine events from their channel onto iced's, on a thread of their own (the receive blocks).
-fn forward(e: &Events) -> mpsc::UnboundedReceiver<EngineEvent> {
+/// Moves a feed's messages onto iced's channel, on a thread of their own (the receive blocks).
+fn forward<T: Send + 'static>(f: &Feed<T>) -> mpsc::UnboundedReceiver<T> {
     let (tx, rx) = mpsc::unbounded();
-    let events = e.0.clone();
-    let _ = std::thread::Builder::new().name("spindle-events".into()).spawn(move || {
+    let events = f.1.clone();
+    let _ = std::thread::Builder::new().name(f.0.into()).spawn(move || {
         for ev in events.iter() {
             if tx.unbounded_send(ev).is_err() {
                 break;
@@ -647,8 +699,9 @@ fn subscription(app: &App) -> Subscription<Message> {
         window::resize_events().map(|(_, size)| Message::Resized(size)),
     ];
     if let Some(e) = &app.engine {
-        subs.push(Subscription::run_with(Events(e.events.clone()), forward).map(Message::Engine));
+        subs.push(Subscription::run_with(Feed("spindle-events", e.events.clone()), forward).map(Message::Engine));
     }
+    subs.push(Subscription::run_with(Feed("spindle-mpris-controls", app.mpris_rx.clone()), forward).map(Message::Mpris));
     // frames only while something moves; a paused, still player draws nothing
     if app.animating() {
         subs.push(window::frames().map(|_| Message::Frame));
