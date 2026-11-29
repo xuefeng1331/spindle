@@ -46,6 +46,11 @@ pub fn library() -> Rectangle {
     Rectangle::new(Point::new(MARGIN + PAD, MARGIN + PAD), Size::new(LIB_W, LIB_H))
 }
 
+/// The record on the now-playing screen: centred, 10 px below the panel's top (inside the 8 px bezel).
+pub fn record_centre(expanded: bool) -> Point {
+    column(expanded) + Vector::new(SCREEN_W / 2.0, 8.0 + 10.0 + RECORD / 2.0)
+}
+
 pub fn wheel_centre(expanded: bool) -> Point {
     column(expanded) + Vector::new(SCREEN_W / 2.0, SCREEN_H + GAP + WHEEL / 2.0)
 }
@@ -86,6 +91,7 @@ mod tests {
         let right = |e| body(e).x + body(e).width - screen(e).x;
         assert_eq!(right(true), right(false));
         assert_eq!(library().y + LIB_H + PAD, MARGIN + BODY_H);
+        assert_eq!(record_centre(false), Point::new(136.0, 110.0));
     }
 
     #[test]
