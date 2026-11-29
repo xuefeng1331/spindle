@@ -32,6 +32,7 @@ pub struct Client {
     pub address: String,
     pub at: (i32, i32),
     pub size: (u32, u32),
+    pub monitor: i64,
 }
 
 /// The window in a `j/clients` reply that belongs to process `pid`.
@@ -41,7 +42,27 @@ pub fn pick_own(json: &str, pid: u32) -> Option<Client> {
     let pair = |v: &serde_json::Value| Some((v[0].as_i64()?, v[1].as_i64()?));
     let (x, y) = pair(&c["at"])?;
     let (w, h) = pair(&c["size"])?;
-    Some(Client { address: c["address"].as_str()?.to_string(), at: (x as i32, y as i32), size: (w as u32, h as u32) })
+    let monitor = c["monitor"].as_i64().unwrap_or(0);
+    Some(Client { address: c["address"].as_str()?.to_string(), at: (x as i32, y as i32), size: (w as u32, h as u32), monitor })
+}
+
+/// The left and right edges of monitor `id`'s area that windows may use (bars reserve the rest), from `j/monitors`.
+pub fn usable_x(json: &str, id: i64) -> Option<(i32, i32)> {
+    let monitors: serde_json::Value = serde_json::from_str(json).ok()?;
+    let m = monitors.as_array()?.iter().find(|m| m["id"].as_i64() == Some(id))?;
+    let turned = m["transform"].as_i64().unwrap_or(0) % 2 == 1;
+    let px = m[if turned { "height" } else { "width" }].as_f64()?;
+    let width = (px / m["scale"].as_f64().unwrap_or(1.0)).round() as i32;
+    let x = m["x"].as_i64()? as i32;
+    let reserved = |i: usize| m["reserved"][i].as_i64().unwrap_or(0) as i32;
+    Some((x + reserved(0), x + width - reserved(2)))
+}
+
+/// Where the left edge goes as the window becomes `w` wide. Growing: where it is, or as far left as it takes to stay
+/// inside `area`. Shrinking: back right by `shifted` (how far growing moved it), staying inside `area`.
+pub fn regrow_x(c: &Client, w: u32, area: (i32, i32), shifted: i32) -> i32 {
+    let room = area.1 - w as i32;
+    if w > c.size.0 { c.at.0.min(room.max(area.0)) } else { (c.at.0 + shifted).min(room).max(c.at.0) }
 }
 
 pub fn own() -> Option<Client> {
@@ -63,8 +84,8 @@ pub fn resize_cmd(addr: &str, w: u32, h: u32) -> String {
 
 /// Resizes to w×h keeping the top-left corner (Hyprland's resize keeps the centre), in one batch so both land in
 /// the same frame: an old picture Hyprland shows until the new one comes is then still in the right place.
-pub fn regrow_cmd(c: &Client, w: u32, h: u32) -> String {
-    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, c.at.0, c.at.1))
+pub fn regrow_cmd(c: &Client, w: u32, h: u32, x: i32) -> String {
+    format!("[[BATCH]]{};{}", resize_cmd(&c.address, w, h), move_cmd(&c.address, x, c.at.1))
 }
 
 /// Brings the window forward, switching to its workspace (the shell's player widget asks this through MPRIS).
@@ -145,12 +166,15 @@ pub fn fit_when_mapped(w: u32, h: u32) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::NotFound, "our window never showed up in hyprland's clients"))
 }
 
-/// Grows or shrinks our window to w×h keeping its right edge in place. Does nothing off Hyprland.
-pub fn regrow(w: u32, h: u32) -> io::Result<()> {
-    match own() {
-        Some(c) => send(&regrow_cmd(&c, w, h)),
-        None => Ok(()),
-    }
+/// Grows or shrinks our window to w×h keeping its top-left corner, except that growing moves it left as far as it
+/// must to stay on its monitor, and shrinking moves it back by `shifted`. Returns how far it moved left (0 off
+/// Hyprland, where it does nothing).
+pub fn regrow(w: u32, h: u32, shifted: i32) -> io::Result<i32> {
+    let Some(c) = own() else { return Ok(0) };
+    let area = request("j/monitors").ok().and_then(|j| usable_x(&j, c.monitor)).unwrap_or((i32::MIN / 2, i32::MAX / 2));
+    let x = regrow_x(&c, w, area, shifted);
+    send(&regrow_cmd(&c, w, h, x))?;
+    Ok((c.at.0 - x).max(0))
 }
 
 #[cfg(test)]
@@ -159,7 +183,7 @@ mod tests {
 
     const CLIENTS: &str = r#"[
         {"address": "0x55aa", "at": [10, 20], "size": [900, 560], "pid": 111, "class": "kitty"},
-        {"address": "0xabc", "at": [1274, 313], "size": [272, 454], "pid": 4242, "class": "spindle"}
+        {"address": "0xabc", "at": [1274, 313], "size": [272, 454], "pid": 4242, "class": "spindle", "monitor": 1}
     ]"#;
 
     #[test]
@@ -174,7 +198,7 @@ mod tests {
 
     #[test]
     fn own_address_parses_clients_json() {
-        assert_eq!(pick_own(CLIENTS, 4242), Some(Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454) }));
+        assert_eq!(pick_own(CLIENTS, 4242), Some(Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454), monitor: 1 }));
         assert_eq!(pick_own(CLIENTS, 7), None);
         assert_eq!(pick_own("not json", 4242), None);
     }
@@ -211,7 +235,7 @@ mod tests {
     #[test]
     fn first_fit_keeps_the_centre() {
         // the float-new-windows rule centres a 900×560 window at (510, 274)
-        let c = Client { address: "0xabc".into(), at: (510, 274), size: (900, 560) };
+        let c = Client { address: "0xabc".into(), at: (510, 274), size: (900, 560), monitor: 0 };
         assert_eq!(
             fit_cmd(&c, 272, 454),
             "[[BATCH]]".to_string() + &resize_cmd("0xabc", 272, 454) + ";" + &move_cmd("0xabc", 824, 327)
@@ -221,10 +245,38 @@ mod tests {
     #[test]
     fn regrow_keeps_the_top_left_corner() {
         // Hyprland's resize keeps the centre; the move in the same batch puts the corner back before it draws
-        let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454) };
+        let c = Client { address: "0xabc".into(), at: (1274, 313), size: (272, 454), monitor: 0 };
         assert_eq!(
-            regrow_cmd(&c, 728, 454),
+            regrow_cmd(&c, 728, 454, 1274),
             "[[BATCH]]".to_string() + &resize_cmd("0xabc", 728, 454) + ";" + &move_cmd("0xabc", 1274, 313)
         );
+    }
+
+    #[test]
+    fn a_monitor_s_usable_width_leaves_out_bars_and_follows_scale_and_rotation() {
+        let monitors = r#"[
+            {"id": 0, "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": 0, "reserved": [0, 0, 0, 0]},
+            {"id": 1, "x": 1920, "y": 0, "width": 2560, "height": 1440, "scale": 1.25, "transform": 0, "reserved": [40, 0, 60, 0]},
+            {"id": 2, "x": 3968, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": 1, "reserved": [0, 0, 0, 0]}
+        ]"#;
+        assert_eq!(usable_x(monitors, 0), Some((0, 1920)));
+        assert_eq!(usable_x(monitors, 1), Some((1960, 1920 + 2048 - 60)));
+        assert_eq!(usable_x(monitors, 2), Some((3968, 3968 + 1080)), "turned on its side");
+        assert_eq!(usable_x(monitors, 9), None);
+    }
+
+    #[test]
+    fn growing_moves_left_only_as_far_as_it_must_and_shrinking_moves_back() {
+        let pocket = |x| Client { address: "0xabc".into(), at: (x, 300), size: (408, 681), monitor: 0 };
+        let wide = |x| Client { size: (1092, 681), ..pocket(x) };
+        let area = (0, 1920);
+        assert_eq!(regrow_x(&pocket(500), 1092, area, 0), 500, "room to the right: stays");
+        assert_eq!(regrow_x(&pocket(1480), 1092, area, 0), 1920 - 1092, "near the edge: just fits");
+        assert_eq!(regrow_x(&pocket(1480), 2400, area, 0), 0, "wider than the monitor: its left edge");
+        assert_eq!(regrow_x(&pocket(-100), 1092, area, 0), -100, "never pulled right");
+        assert_eq!(regrow_x(&wide(828), 408, area, 652), 1480, "back where it was");
+        assert_eq!(regrow_x(&wide(1200), 408, area, 652), 1920 - 408, "dragged meanwhile: back, but not off the monitor");
+        assert_eq!(regrow_x(&wide(1600), 408, area, 652), 1600, "never pulled left");
+        assert_eq!(regrow_x(&wide(828), 408, area, 0), 828, "never moved: stays");
     }
 }

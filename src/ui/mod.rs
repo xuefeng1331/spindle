@@ -54,6 +54,8 @@ pub struct App {
     drawer: drawer::Drawer,
     /// The window has been asked for the library's size (and not since for the pocket's).
     wide: bool,
+    /// How far the window moved left to fit the library on its monitor, to move back when it closes.
+    shifted: i32,
     /// Focus the search field once the library screen is up.
     focus_search: bool,
     /// The library screen: the folder picked in its sidebar, the search, its results and selection.
@@ -269,6 +271,7 @@ fn new_app(
         expanded: resume.expanded,
         drawer: drawer::Drawer::default(),
         wide: resume.expanded,
+        shifted: 0,
         focus_search: false,
         lib_folder: None,
         query: String::new(),
@@ -345,13 +348,14 @@ impl App {
         if grow { self.resize_window(true) } else { Task::none() }
     }
 
-    /// Asks for the library's window size or the pocket's, keeping the top-left corner.
+    /// Asks for the library's window size or the pocket's, keeping the top-left corner where the monitor has room.
     fn resize_window(&mut self, wide: bool) -> Task<Message> {
         self.wide = wide;
         let (w, h) = if wide { geometry::expanded_window() } else { geometry::pocket_window() };
         let (pw, ph) = geometry::screen_px((w, h));
-        if let Err(e) = hypr::regrow(pw, ph) {
-            eprintln!("spindle: can't resize the window: {e}");
+        match hypr::regrow(pw, ph, self.shifted) {
+            Ok(moved) => self.shifted = moved,
+            Err(e) => eprintln!("spindle: can't resize the window: {e}"),
         }
         window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))
     }

@@ -246,7 +246,7 @@ UI → engine: commands on a channel (Play, Pause, Resume, Seek, SetRate, Volume
 **Hyprland window.**
 - Set an app id so the user can add `windowrule = float` for it; ship the rule in the README.
 - No title bar. Dragging the body moves the window (`xdg_toplevel.move`).
-- When expanding, the window grows to the right with its top-left corner held (on Hyprland through the IPC socket, whose resize otherwise keeps the centre), then the body slides out inside it over 240 ms. Collapsing slides the body in first and shrinks the window last. Either way an old picture the compositor shows for a frame is in the right place.
+- When expanding, the window grows to the right with its top-left corner held (on Hyprland through the IPC socket, whose resize otherwise keeps the centre), then the body slides out inside it over 240 ms. Near the monitor's right edge it first moves left just far enough for the library to fit, and moves back when the library closes. Collapsing slides the body in first and shrinks the window last. Either way an old picture the compositor shows for a frame is in the right place.
 
 ## Testing
 
