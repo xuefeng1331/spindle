@@ -64,6 +64,12 @@ impl ListCursor {
         };
         ListCursor { sel, top }
     }
+
+    /// Scrolls the view by `delta` rows and leaves the selection where it is (a mouse wheel over a list).
+    pub fn scrolled(self, delta: i32, len: usize, visible: usize) -> ListCursor {
+        let max = len.saturating_sub(visible.max(1)) as i64;
+        ListCursor { sel: self.sel, top: (self.top as i64 + delta as i64).clamp(0, max) as usize }
+    }
 }
 
 /// One line of a list: the name on the left, a detail (length, count, setting) on the right.
@@ -183,7 +189,7 @@ impl App {
     }
 
     fn fit(&self, path: &Path, name: &str) -> String {
-        self.fitted.get(path).cloned().unwrap_or_else(|| name.to_string())
+        self.fitted.get(path).map_or_else(|| name.to_string(), |f| f.0.clone())
     }
 
     /// The pocket screen for every page but now-playing.
@@ -248,6 +254,15 @@ mod tests {
         let c = c.moved(-1, 30, 8);
         assert_eq!(c, ListCursor { sel: 9, top: 3 }, "still visible: no scroll");
         assert_eq!(c.moved(-8, 30, 8), ListCursor { sel: 1, top: 1 });
+    }
+
+    #[test]
+    fn scrolling_moves_the_view_not_the_selection() {
+        let c = ListCursor { sel: 2, top: 0 };
+        assert_eq!(c.scrolled(5, 30, 8), ListCursor { sel: 2, top: 5 });
+        assert_eq!(c.scrolled(100, 30, 8), ListCursor { sel: 2, top: 22 });
+        assert_eq!(c.scrolled(-3, 30, 8), ListCursor { sel: 2, top: 0 });
+        assert_eq!(c.scrolled(5, 30, 8).moved(1, 30, 8), ListCursor { sel: 3, top: 3 }, "moving brings the selection back into view");
     }
 
     #[test]

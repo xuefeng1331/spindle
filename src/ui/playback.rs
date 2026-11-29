@@ -307,6 +307,14 @@ impl App {
             }
         };
         let resumed = Task::batch([resumed, self.fit_titles()]);
+        if self.lib_folder.is_some_and(|f| f >= self.library.folders.len()) {
+            self.lib_folder = None;
+        }
+        let q = std::mem::take(&mut self.query);
+        let cursor = self.lib_cursor;
+        self.set_query(q);
+        self.lib_cursor = cursor;
+        self.lib_move(0);
         if self.library.tracks.iter().all(|t| t.loudness.is_some()) {
             return resumed;
         }
@@ -327,8 +335,10 @@ impl App {
 
     /// Song titles and folder names cut to fit a pocket list row, made off the UI thread (the first pays for the font scan).
     pub(super) fn fit_titles(&self) -> Task<Message> {
-        // bold, the widest a row's name is drawn, in the row less its padding and the length or count beside it
-        const FIT_W: f32 = 128.0;
+        // bold, the widest a row's name is drawn, in the row less its padding and the length or count beside it:
+        // a pocket list row, and a library row (less its sidebar and the playing marker)
+        const POCKET_W: f32 = 128.0;
+        const LIBRARY_W: f32 = 240.0;
         let names: Vec<(PathBuf, String)> = self
             .library
             .tracks
@@ -340,7 +350,10 @@ impl App {
             return Task::none();
         }
         Task::perform(
-            async move { Parcel::new(names.into_iter().map(|(p, n)| (p, label::fit_line(&n, 12.0, 700, FIT_W))).collect()) },
+            async move {
+                let fit = |n: &str, w| label::fit_line(n, 12.0, 700, w);
+                Parcel::new(names.into_iter().map(|(p, n)| (p, (fit(&n, POCKET_W), fit(&n, LIBRARY_W)))).collect())
+            },
             Message::Fitted,
         )
     }

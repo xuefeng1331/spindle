@@ -194,7 +194,17 @@ impl App {
         let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
         let content = column![
             text("Music folder").size(12).font(semibold),
-            text_input("~/Music", typed).id(ROOT_INPUT).on_input(Message::RootTyped).on_submit(Message::RootSubmitted).size(12).padding(5),
+            container(
+                text_input("~/Music", typed)
+                    .id(ROOT_INPUT)
+                    .on_input(Message::RootTyped)
+                    .on_submit(Message::RootSubmitted)
+                    .size(12)
+                    .padding(0)
+                    .style(super::library_view::input_style(self.settings.colourway.palette().accent))
+            )
+            .padding([5.0, 8.0])
+            .style(super::library_view::field_box),
             text(note).size(10.5).color(Color { a: 0.65, ..SCREEN_TEXT }),
         ]
         .spacing(8)

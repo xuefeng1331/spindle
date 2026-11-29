@@ -65,9 +65,16 @@ pub fn in_rounded(r: Rectangle, radius: f32, p: Point) -> bool {
     p.distance(Point::new(cx, cy)) <= radius
 }
 
-/// A left press here moves the window: bare aluminium, not a screen or the wheel.
+/// The 10 × 60 px grip centred on the body's left edge: a press expands or collapses the library.
+pub fn grip(expanded: bool) -> Rectangle {
+    let b = body(expanded);
+    Rectangle { x: b.x - 5.0, y: b.y + b.height / 2.0 - 30.0, width: 10.0, height: 60.0 }
+}
+
+/// A left press here moves the window: bare aluminium, not a screen, the wheel or the grip.
 pub fn drags_window(p: Point, expanded: bool) -> bool {
     in_rounded(body(expanded), BODY_RADIUS, p)
+        && !grip(expanded).contains(p)
         && !screen(expanded).contains(p)
         && !(expanded && library().contains(p))
         && p.distance(wheel_centre(expanded)) > WHEEL / 2.0
@@ -92,6 +99,13 @@ mod tests {
         assert_eq!(right(true), right(false));
         assert_eq!(library().y + LIB_H + PAD, MARGIN + BODY_H);
         assert_eq!(record_centre(false), Point::new(136.0, 110.0));
+    }
+
+    #[test]
+    fn grip_sits_on_the_left_edge() {
+        assert_eq!(grip(false), Rectangle { x: 19.0, y: 197.0, width: 10.0, height: 60.0 });
+        assert_eq!(grip(true), grip(false), "the body's left edge doesn't move inside the window");
+        assert!(!drags_window(Point::new(26.0, 227.0), false), "a press on the grip expands instead of dragging");
     }
 
     #[test]

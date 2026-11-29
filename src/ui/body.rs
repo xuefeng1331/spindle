@@ -1,6 +1,7 @@
 //! The anodized aluminium body: drop shadow, 160° gradient, vertical brush lines, inner light and shade,
 //! and the screens' bezels with their blank LCD panels. Drawn once into a cache.
 use super::Message;
+use super::keys::Action;
 use super::draw::{blurred, grow, linear, rounded, shrink};
 use super::geometry::{self as g, BODY_RADIUS};
 use crate::palette::{Colourway, SCREEN_BEZEL, SCREEN_BOTTOM, SCREEN_TOP};
@@ -27,7 +28,17 @@ impl canvas::Program<Message> for BodyCanvas {
     fn update(&self, _: &mut State, event: &Event, bounds: Rectangle, cursor: Cursor) -> Option<canvas::Action<Message>> {
         let Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) = event else { return None };
         let p = cursor.position_in(bounds)?;
+        if g::grip(self.expanded).contains(p) {
+            return Some(canvas::Action::publish(Message::Key(Action::ToggleExpand)).and_capture());
+        }
         g::drags_window(p, self.expanded).then(|| canvas::Action::publish(Message::Drag).and_capture())
+    }
+
+    fn mouse_interaction(&self, _: &State, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {
+        match cursor.position_in(bounds) {
+            Some(p) if g::grip(self.expanded).contains(p) => mouse::Interaction::Pointer,
+            _ => mouse::Interaction::None,
+        }
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: Cursor) -> Vec<canvas::Geometry> {
@@ -46,6 +57,7 @@ fn paint(f: &mut Frame, colourway: Colourway, expanded: bool) {
     f.fill(&rounded(body, BODY_RADIUS), linear(body, 160.0, &[(0.0, p.body[0]), (0.55, p.body[1]), (1.0, p.body[2])]));
     brush(f, body, if colourway.is_light() { Color::from_rgba(0.0, 0.0, 0.0, 0.022) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) });
     edges(f, body);
+    grip(f, expanded, colourway.is_light());
     let mut screens = vec![g::screen(expanded)];
     if expanded {
         screens.push(g::library());
@@ -63,6 +75,16 @@ fn shadow(f: &mut Frame, body: Rectangle) {
     let core = Rectangle { y: body.y + 14.0 + 18.0, ..shrink(body, 14.0) };
     let room = g::MARGIN - (core.y + core.height - body.y - body.height); // the margin left below the core
     blurred(f, Color::from_rgba8(20, 25, 35, 0.5), 11.0, room, |e| rounded(grow(core, e), (16.0 + e).max(0.0)));
+}
+
+/// A short slot engraved by the left edge, the handle that opens the library: a shaded groove with a lit lower lip.
+fn grip(f: &mut Frame, expanded: bool, light: bool) {
+    let g = g::grip(expanded);
+    let slot = Rectangle { x: g.x + 8.0, y: g.y + 17.0, width: 3.0, height: 26.0 };
+    let shade = if light { 0.16 } else { 0.32 };
+    f.fill(&rounded(slot, 1.5), Color::from_rgba(0.0, 0.0, 0.0, shade));
+    let lip = Rectangle { x: slot.x + 3.0, ..slot };
+    f.fill(&rounded(Rectangle { width: 1.0, ..lip }, 0.5), Color::from_rgba(1.0, 1.0, 1.0, if light { 0.6 } else { 0.12 }));
 }
 
 /// Vertical 1 px lines every 3 px, trimmed to the rounded corners.

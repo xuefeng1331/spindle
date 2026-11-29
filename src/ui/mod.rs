@@ -4,6 +4,7 @@ mod draw;
 pub mod geometry;
 pub mod keys;
 pub mod label;
+pub mod library_view;
 pub mod nowplaying;
 mod playback;
 pub mod pocket;
@@ -13,11 +14,12 @@ pub mod wheel;
 
 use crate::audio::engine::{Command, Engine, EngineEvent, Snapshot};
 use crate::config::{Paths, ResumeState, Settings, load};
+use crate::hypr;
 use crate::library::{Library, cache};
 use crate::queue::Queue;
 use iced::futures::channel::mpsc;
 use iced::widget::{canvas, stack};
-use iced::{Color, Element, Font, Length, Size, Subscription, Task, font, keyboard, window};
+use iced::{Color, Element, Font, Length, Size, Subscription, Task, event, font, keyboard, window};
 use keys::Action;
 use playback::{Label, Parcel};
 use pocket::{ListCursor, PocketScreen};
@@ -35,13 +37,23 @@ pub struct App {
     screen: PocketScreen,
     /// Each list's selection, kept while you go in and out.
     cursors: HashMap<PocketScreen, ListCursor>,
-    /// Song and folder names cut to fit a pocket list row, by path (made in the background).
-    fitted: HashMap<PathBuf, String>,
+    /// Song and folder names cut with "…" to fit a pocket list row and a library row, by path (made in the background).
+    fitted: HashMap<PathBuf, (String, String)>,
     scanning: bool,
     /// The music folder typed by hand, when no folder chooser could open; and what was wrong with the last try.
     root_input: Option<String>,
     root_error: Option<String>,
+    /// The library screen is wanted; it shows once the window has grown (see `drawn_expanded`).
     expanded: bool,
+    window_size: Size,
+    /// Focus the search field once the library screen is up.
+    focus_search: bool,
+    /// The library screen: the folder picked in its sidebar, the search, its results and selection.
+    lib_folder: Option<usize>,
+    query: String,
+    results: Vec<usize>,
+    lib_cursor: ListCursor,
+    lib_scroll_px: f32,
     /// None when no audio output could be opened: the player still opens, silent.
     engine: Option<Engine>,
     /// The engine's state, read at every message.
@@ -87,11 +99,19 @@ pub enum Message {
     Analysed(Parcel<Library>),
     /// A list row clicked.
     Pick(usize),
-    Fitted(Parcel<HashMap<PathBuf, String>>),
+    Fitted(Parcel<HashMap<PathBuf, (String, String)>>),
     /// The folder chooser closed: the folder, and whether it closed too quickly to have been shown.
     FolderPicked(Option<PathBuf>, bool),
     RootTyped(String),
     RootSubmitted,
+    /// The library search changed.
+    Query(String),
+    LibPick(usize),
+    LibPlay(usize),
+    /// Pixels scrolled over the library list, down positive.
+    LibScroll(f32),
+    LibFolder(usize),
+    Resized(Size),
     /// A frame while something moves.
     Frame,
     Quit,
@@ -109,7 +129,14 @@ const FONTS: [&[u8]; 4] = [
 const VOLUME_SHOWN: Duration = Duration::from_millis(1200);
 
 pub fn run() -> iced::Result {
-    let (w, h) = geometry::pocket_window();
+    let expanded = load::<ResumeState>(&Paths::new().state.join("state.toml")).expanded;
+    let (w, h) = if expanded { geometry::expanded_window() } else { geometry::pocket_window() };
+    // the user's float-new-windows rule sizes every new window: take our size back once we're mapped
+    std::thread::spawn(move || {
+        if let Err(e) = hypr::fit_when_mapped(w as u32, h as u32) {
+            eprintln!("spindle: can't size the window: {e}");
+        }
+    });
     iced::application(boot, update, view)
         .title("Spindle")
         .antialiasing(true)
@@ -147,7 +174,6 @@ fn boot() -> (App, Task<Message>) {
     let mut app = App {
         paths,
         volume: resume.volume,
-        resume,
         library,
         screen: PocketScreen::NowPlaying,
         cursors: HashMap::new(),
@@ -155,7 +181,14 @@ fn boot() -> (App, Task<Message>) {
         scanning: true,
         root_input: None,
         root_error: None,
-        expanded: false,
+        expanded: resume.expanded,
+        window_size: Size::ZERO,
+        focus_search: false,
+        lib_folder: None,
+        query: String::new(),
+        results: Vec::new(),
+        lib_cursor: ListCursor::default(),
+        lib_scroll_px: 0.0,
         engine,
         snap: None,
         queue: None,
@@ -171,10 +204,14 @@ fn boot() -> (App, Task<Message>) {
         busy_until: Instant::now(),
         last_save: Instant::now(),
         settings,
+        resume,
     };
     app.send(Command::Fx { vinyl: app.settings.vinyl_audio, crackle: app.settings.crackle, clicks: app.settings.clicks });
     app.send(Command::Volume(app.volume));
     let resumed = app.resume_playback();
+    if app.expanded {
+        app.show_playing();
+    }
     let fit = app.fit_titles();
     let scan = app.rescan();
     (app, Task::batch([resumed, fit, scan]))
@@ -188,8 +225,47 @@ impl App {
         self.volume_shown = Some(Instant::now());
     }
 
+    /// The layout to draw. While the window changes size the old layout stays until the compositor has the new size,
+    /// so the pocket player never shows in the wrong place; at any other size (a window rule's) the wish decides.
+    fn drawn_expanded(&self) -> bool {
+        let (pw, ew) = (geometry::pocket_window().0, geometry::expanded_window().0);
+        match self.window_size.width {
+            w if (w - ew).abs() < 1.0 => true,
+            w if (w - pw).abs() < 1.0 => false,
+            _ => self.expanded,
+        }
+    }
+
+    /// Opens or closes the library screen: the window grows to the left so the pocket player stays where it is.
+    fn toggle_expand(&mut self) -> Task<Message> {
+        self.expanded = !self.expanded;
+        self.resume.expanded = self.expanded;
+        if self.expanded {
+            self.screen = PocketScreen::NowPlaying;
+            self.show_playing();
+        }
+        let (w, h) = if self.expanded { geometry::expanded_window() } else { geometry::pocket_window() };
+        if let Err(e) = hypr::regrow(w as u32, h as u32) {
+            eprintln!("spindle: can't resize the window: {e}");
+        }
+        window::latest().and_then(move |id| window::resize(id, Size::new(w, h)))
+    }
+
     fn act(&mut self, a: Action) -> Task<Message> {
+        let lib = self.drawn_expanded();
         match a {
+            Action::ToggleExpand => return self.toggle_expand(),
+            Action::Search if lib => return iced::widget::operation::focus(library_view::SEARCH),
+            Action::Search => {
+                self.focus_search = true;
+                return self.toggle_expand();
+            }
+            // with the library open, the wheel's keys work its list; Back leaves the search, then the library
+            Action::Up if lib => self.lib_move(-1),
+            Action::Down if lib => self.lib_move(1),
+            Action::Select if lib => return self.lib_play(self.lib_cursor.sel),
+            Action::Back if lib && !self.query.is_empty() => self.set_query(String::new()),
+            Action::Back if lib => return self.toggle_expand(),
             Action::PlayPause => return self.play_pause(),
             Action::Select if self.screen == PocketScreen::NowPlaying => {
                 if !self.playing() {
@@ -198,8 +274,8 @@ impl App {
             }
             Action::Select => return self.select(),
             Action::Back => self.back(),
-            Action::Up if self.screen != PocketScreen::NowPlaying => self.move_cursor(-1),
-            Action::Down if self.screen != PocketScreen::NowPlaying => self.move_cursor(1),
+            Action::Up if self.screen != PocketScreen::NowPlaying && self.root_input.is_none() => self.move_cursor(-1),
+            Action::Down if self.screen != PocketScreen::NowPlaying && self.root_input.is_none() => self.move_cursor(1),
             Action::SeekBack5 => return self.seek(self.pos_secs() - 5.0),
             Action::SeekFwd5 => return self.seek(self.pos_secs() + 5.0),
             Action::VolUp => self.change_volume(0.04),
@@ -209,7 +285,7 @@ impl App {
                 self.send(Command::Mute(self.muted));
                 self.volume_shown = Some(Instant::now());
             }
-            // search, expanding, lyrics and playlists arrive in Tasks 20–23
+            // lyrics and playlists arrive in Tasks 21–23
             _ => {}
         }
         Task::none()
@@ -219,7 +295,9 @@ impl App {
         self.send(Command::Clack);
         match b {
             WheelButton::PlayPause => self.play_pause(),
+            WheelButton::Centre if self.drawn_expanded() => self.lib_play(self.lib_cursor.sel),
             WheelButton::Centre => self.select(),
+            WheelButton::Menu if self.drawn_expanded() => self.act(Action::Back),
             WheelButton::Next => self.next(),
             WheelButton::Prev => self.prev(),
             WheelButton::Menu => {
@@ -254,7 +332,9 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::Drag => return window::latest().and_then(window::drag),
         Message::Wheel(n) => {
             // on the now-playing screen the wheel is the volume knob, clockwise louder; in lists it moves the selection
-            if app.screen == PocketScreen::NowPlaying {
+            if app.drawn_expanded() {
+                app.lib_move(n);
+            } else if app.screen == PocketScreen::NowPlaying {
                 app.change_volume(0.02 * n as f32);
             } else if app.root_input.is_none() {
                 app.move_cursor(n);
@@ -319,6 +399,18 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.root_error = None;
         }
         Message::RootSubmitted => return app.submit_root(),
+        Message::Query(q) => app.set_query(q),
+        Message::LibPick(i) => app.lib_cursor.sel = i,
+        Message::LibPlay(i) => return app.lib_play(i),
+        Message::LibScroll(px) => app.lib_scroll(px),
+        Message::LibFolder(f) => app.show_folder(f),
+        Message::Resized(size) => {
+            app.window_size = size;
+            if app.focus_search && app.drawn_expanded() {
+                app.focus_search = false;
+                return iced::widget::operation::focus(library_view::SEARCH);
+            }
+        }
         Message::Frame => app.save_now_and_then(),
         Message::Quit => {
             app.save_resume();
@@ -329,7 +421,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
 }
 
 fn view(app: &App) -> Element<'_, Message> {
-    let (colourway, expanded) = (app.settings.colourway, app.expanded);
+    let (colourway, expanded) = (app.settings.colourway, app.drawn_expanded());
     let pos = app.pos_secs();
     let label = app.now.and_then(|i| app.labels.get(&(app.library.tracks[i].path.clone(), colourway)));
     let (title, artist) = match (app.now, label) {
@@ -352,8 +444,10 @@ fn view(app: &App) -> Element<'_, Message> {
     } else {
         app.pocket_view()
     };
+    let library: Element<'_, Message> = if expanded { app.library_view() } else { iced::widget::Space::new().into() };
     stack![
         canvas(body::BodyCanvas { colourway, expanded }).width(Length::Fill).height(Length::Fill),
+        library,
         screen,
         canvas(wheel::WheelWidget { colourway, expanded }).width(Length::Fill).height(Length::Fill),
     ]
@@ -391,24 +485,20 @@ fn forward(e: &Events) -> mpsc::UnboundedReceiver<EngineEvent> {
     rx
 }
 
-fn on_key(e: keyboard::Event) -> Option<Message> {
-    match e {
-        keyboard::Event::KeyPressed { key, modifiers, .. } => keys::key_action(&key, modifiers, false).map(Message::Key),
-        _ => None,
-    }
-}
-
-/// While a text field has the keys: only Esc maps (Enter is the field's own submit).
-fn on_key_typing(e: keyboard::Event) -> Option<Message> {
-    match e {
-        keyboard::Event::KeyPressed { key, modifiers, .. } => keys::key_action(&key, modifiers, true).filter(|a| *a == Action::Back).map(Message::Key),
-        _ => None,
-    }
+/// Keys, including those a focused text field took: of those only Esc maps (the field also let go of the keys with it),
+/// so typing "j" in the search never moves the list.
+fn on_event(e: iced::Event, status: event::Status, _: window::Id) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = e else { return None };
+    let typing = status == event::Status::Captured;
+    keys::key_action(&key, modifiers, typing).filter(|a| !typing || *a == Action::Back).map(Message::Key)
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    let keys = if app.root_input.is_some() { keyboard::listen().filter_map(on_key_typing) } else { keyboard::listen().filter_map(on_key) };
-    let mut subs = vec![keys, window::close_requests().map(|_| Message::Quit)];
+    let mut subs = vec![
+        event::listen_with(on_event),
+        window::close_requests().map(|_| Message::Quit),
+        window::resize_events().map(|(_, size)| Message::Resized(size)),
+    ];
     if let Some(e) = &app.engine {
         subs.push(Subscription::run_with(Events(e.events.clone()), forward).map(Message::Engine));
     }
