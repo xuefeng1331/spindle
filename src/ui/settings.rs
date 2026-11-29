@@ -150,7 +150,7 @@ impl App {
                 return Task::none();
             }
             Row::Repeat => {
-                self.set_order(self.resume.shuffle, next_repeat(self.resume.repeat));
+                self.cycle_repeat();
                 return Task::none();
             }
             Row::Shuffle => {

@@ -134,7 +134,8 @@ pub struct App {
     perf_done: Option<crossbeam_channel::Receiver<()>>,
     spectrum: vis::Spectrum,
     bands: [f32; vis::BANDS],
-    volume_shown: Option<Instant>,
+    /// The volume or the repeat mode, shown on the now-playing screen for a moment after it changes.
+    flash: Option<(Instant, Flash)>,
     busy_until: Instant,
     last_save: Instant,
 }
@@ -207,8 +208,14 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"),
     include_bytes!("../../assets/fonts/BarlowSemiCondensed-Bold.ttf"),
 ];
-/// How long the volume shows after it changes.
-const VOLUME_SHOWN: Duration = Duration::from_millis(1200);
+/// How long the volume or the repeat mode shows after it changes.
+const FLASH_SHOWN: Duration = Duration::from_millis(1200);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flash {
+    Volume,
+    Repeat,
+}
 
 pub fn run() -> iced::Result {
     let (w, h) = geometry::pocket_window(); // a launch starts with the library closed
@@ -341,7 +348,7 @@ fn new_app(
         }),
         spectrum: vis::Spectrum::new(crate::audio::output::RATE),
         bands: [0.0; vis::BANDS],
-        volume_shown: None,
+        flash: None,
         busy_until: Instant::now(),
         last_save: Instant::now(),
         settings,
@@ -354,7 +361,13 @@ impl App {
         // in 2 % steps
         self.volume = ((self.volume + by) * 50.0).round().clamp(0.0, 50.0) / 50.0;
         self.send(Command::Volume(self.volume));
-        self.volume_shown = Some(Instant::now());
+        self.flash = Some((Instant::now(), Flash::Volume));
+    }
+
+    /// r, the repeat icon or a held centre button: Off → All → One, saved and shown for a moment.
+    pub(super) fn cycle_repeat(&mut self) {
+        self.set_order(self.resume.shuffle, settings::next_repeat(self.resume.repeat));
+        self.flash = Some((Instant::now(), Flash::Repeat));
     }
 
     /// Opens or closes the library: the window grows to the right first, or shrinks once the body has slid in
@@ -460,8 +473,9 @@ impl App {
             Action::Mute => {
                 self.muted = !self.muted;
                 self.send(Command::Mute(self.muted));
-                self.volume_shown = Some(Instant::now());
+                self.flash = Some((Instant::now(), Flash::Volume));
             }
+            Action::Repeat => self.cycle_repeat(),
             _ => {}
         }
         Task::none()
@@ -496,6 +510,9 @@ impl App {
 
     /// ⏮ / ⏭ held: seek 5 s per repeat, rising to 30 s over 2 s.
     fn hold(&mut self, b: WheelButton) -> Task<Message> {
+        if b == WheelButton::Centre && self.screen == PocketScreen::NowPlaying {
+            self.cycle_repeat();
+        }
         if !matches!(b, WheelButton::Next | WheelButton::Prev) {
             return Task::none();
         }
@@ -582,7 +599,7 @@ impl App {
         let now = Instant::now();
         self.snap.is_some_and(|s| s.playing || s.rate != 0.0)
             || self.held_while_playing.is_some()
-            || self.volume_shown.is_some_and(|t| now - t < VOLUME_SHOWN)
+            || self.flash.is_some_and(|(t, _)| now - t < FLASH_SHOWN)
             || now < self.busy_until
             || self.drawer.moving()
             || self.push_offset().is_some()
@@ -780,13 +797,16 @@ fn view(app: &App) -> Element<'_, Message> {
         (None, _) if app.library.tracks.is_empty() => settings::no_songs(&app.library.roots),
         (None, _) => ("Nothing playing".into(), "Press play to start".into()),
     };
+    let flash = app.flash.filter(|(t, _)| t.elapsed() < FLASH_SHOWN).map(|f| f.1);
     let np = nowplaying::NowPlaying {
         title,
         artist,
         pos_secs: pos,
         length_secs: app.length_secs(),
         accent: colourway.palette().accent,
-        volume: app.volume_shown.filter(|t| t.elapsed() < VOLUME_SHOWN).map(|_| (app.volume, app.muted)),
+        volume: (flash == Some(Flash::Volume)).then_some((app.volume, app.muted)),
+        repeat: app.resume.repeat,
+        repeat_shown: flash == Some(Flash::Repeat),
         line: app.lyric_line(pos),
     };
     let screen: Element<'_, Message> = if app.screen == PocketScreen::NowPlaying {

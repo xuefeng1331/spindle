@@ -44,7 +44,7 @@ Leave the size and rounding out: Spindle sets its own size (336×609, or 1020×6
 
 ## Using it
 
-Grab the record and turn it to scrub. The click wheel scrolls with the mouse wheel, the touchpad or a circular drag on its ring; its four buttons are Menu, previous, next and play/pause, and the centre button opens or plays. Right-click a song to add it to a playlist.
+Grab the record and turn it to scrub. The click wheel scrolls with the mouse wheel, the touchpad or a circular drag on its ring; its four buttons are Menu, previous, next and play/pause, and the centre button opens or plays. The ↻ in the now-playing screen's corner is repeat: click it, press r, or hold the centre button on that screen to go Off → All → One (faint when off, a 1 inside for one song). Right-click a song to add it to a playlist.
 
 | Key | Does |
 |---|---|
@@ -57,6 +57,7 @@ Grab the record and turn it to scrub. The click wheel scrolls with the mouse whe
 | / | Search (ignores accents and case) |
 | + / − | Volume |
 | m | Mute |
+| r | Repeat: off → all → one |
 | l | Lyrics |
 | a | Add the song to a playlist |
 | Shift+↑ / Shift+↓ | Move a playlist's song up / down |

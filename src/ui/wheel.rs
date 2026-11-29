@@ -109,6 +109,13 @@ struct Press {
     next_hold: Instant,
 }
 
+impl Press {
+    /// Whether a hold is still to come: not on a drag, and only once on the centre button.
+    fn holds(&self) -> bool {
+        !self.dragging && !(self.held && self.button == WheelButton::Centre)
+    }
+}
+
 impl Gesture {
     /// A press at (x, y) from the centre. False when it misses the wheel.
     pub fn press(&mut self, x: f32, y: f32, now: Instant) -> bool {
@@ -137,16 +144,16 @@ impl Gesture {
         self.press.take().filter(|p| !p.dragging && !p.held).map(|p| p.button)
     }
 
-    /// The held button, when a hold (or its next repeat) is due.
+    /// The held button, when a hold (or its next repeat) is due. The centre button holds once.
     pub fn hold(&mut self, now: Instant) -> Option<WheelButton> {
-        let p = self.press.as_mut().filter(|p| !p.dragging && now >= p.next_hold)?;
+        let p = self.press.as_mut().filter(|p| p.holds() && now >= p.next_hold)?;
         p.held = true;
         p.next_hold += HOLD_EVERY;
         Some(p.button)
     }
 
     pub fn next_wake(&self) -> Option<Instant> {
-        self.press.as_ref().filter(|p| !p.dragging).map(|p| p.next_hold)
+        self.press.as_ref().filter(|p| p.holds()).map(|p| p.next_hold)
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -452,6 +459,18 @@ mod tests {
         assert!(g.press(0.0, 10.0, t), "the centre");
         assert_eq!(g.moved(0.0, 40.0), 0, "the centre never turns the wheel");
         assert!(!g.press(90.0, 0.0, t), "off the wheel");
+    }
+
+    #[test]
+    fn a_held_centre_acts_once() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut g = Gesture::default();
+        g.press(0.0, 10.0, t);
+        assert_eq!(g.hold(ms(350)), Some(WheelButton::Centre));
+        assert_eq!((g.hold(ms(450)), g.hold(ms(2000))), (None, None), "no repeats");
+        assert_eq!(g.next_wake(), None, "nothing more to wake for");
+        assert_eq!(g.release(), None, "and no click when it is let go");
     }
 
     #[test]

@@ -655,6 +655,26 @@ mod tests {
     }
 
     #[test]
+    fn repeat_cycles_from_r_the_icon_and_a_held_centre() {
+        use super::super::{Flash, Message, PocketScreen, keys::Action, update, wheel::WheelButton};
+        let (mut app, music) = app_with("repeat", |_| ResumeState::default());
+        let saved = |app: &App| crate::config::load::<ResumeState>(&app.paths.state.join("state.toml")).repeat;
+        let _ = update(&mut app, Message::Key(Action::Repeat)); // r, and a click on the icon
+        assert_eq!((app.resume.repeat, saved(&app)), (Repeat::All, Repeat::All), "saved at once");
+        assert_eq!(app.flash.map(|f| f.1), Some(Flash::Repeat), "and shown for a moment");
+        app.screen = PocketScreen::NowPlaying;
+        let _ = app.hold(WheelButton::Centre);
+        assert_eq!(app.resume.repeat, Repeat::One, "a held centre button on the now-playing screen");
+        app.screen = PocketScreen::Settings;
+        let _ = app.hold(WheelButton::Centre);
+        assert_eq!(app.resume.repeat, Repeat::One, "not in lists");
+        app.expanded = true;
+        let _ = update(&mut app, Message::Key(Action::Repeat));
+        assert_eq!(app.resume.repeat, Repeat::Off, "r works with the library open too");
+        let _ = music;
+    }
+
+    #[test]
     fn the_state_file_is_written_only_when_the_volume_changed() {
         let (mut app, music) = app_with("save-volume", |m| ResumeState { track: Some(m.join("01.mp3")), ..ResumeState::default() });
         let file = app.paths.state.join("state.toml");

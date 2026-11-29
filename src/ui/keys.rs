@@ -24,6 +24,8 @@ pub enum Action {
     Remove,
     Rename,
     DeletePlaylist,
+    /// Repeat: Off → All → One.
+    Repeat,
 }
 
 /// The action for a key press. While `typing` (a search field has the keys) only Esc, Enter, ↑ and ↓ map.
@@ -56,6 +58,7 @@ pub fn key_action(key: &Key, mods: Modifiers, typing: bool) -> Option<Action> {
             "m" => Action::Mute,
             "l" => Action::Lyrics,
             "a" => Action::AddToPlaylist,
+            "r" => Action::Repeat,
             _ => return None,
         },
         _ => return None,
@@ -71,6 +74,12 @@ mod tests {
 
     fn ch(c: &str) -> Key {
         Key::Character(c.into())
+    }
+
+    #[test]
+    fn r_cycles_repeat_unless_typing() {
+        assert_eq!(key_action(&ch("r"), Modifiers::empty(), false), Some(Action::Repeat));
+        assert_eq!(key_action(&ch("r"), Modifiers::empty(), true), None, "an r in the search");
     }
 
     #[test]

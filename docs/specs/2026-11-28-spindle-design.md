@@ -143,7 +143,7 @@ There is no separate dark mode. The body colour is the theme.
 **Wheel and buttons.**
 - Mouse wheel, touchpad scroll and a circular pointer drag on the drawn wheel all produce notches. A touchpad accumulates smoothly; fast spins accelerate.
 - In lists, notches move the selection. On the now-playing screen, notches change the volume.
-- Centre button: open or play. ≡: back. ⏮ / ⏭: previous / next on press, and seek with acceleration while held.
+- Centre button: open or play; held on the now-playing screen, it cycles repeat (once per hold). ≡: back. ⏮ / ⏭: previous / next on press, and seek with acceleration while held.
 
 **Pocket menu.**
 - ≡ on the now-playing screen opens a short list on the pocket screen, browsed with the wheel: Library (expands), Folders, Playlists, Shuffle all, Settings.
@@ -173,6 +173,7 @@ There is no separate dark mode. The body colour is the theme.
 - Tab: expand or collapse.
 - +/−: volume.
 - m: mute.
+- r: repeat, Off → All → One (added 2026-11-29, with the ↻ icon in the now-playing screen's top-right corner, which does the same on a click and shows the mode: faint when off, the accent when on, a 1 inside for One; the mode shows in place of the title for a moment, as the volume does).
 - l: lyrics.
 
 Every action works without a mouse.
