@@ -72,6 +72,11 @@ pub fn ring_text(title: &str, size: f32) -> (String, f32) {
     (s, width(&glyphs, SPACING))
 }
 
+/// `text` cut with "…" to fit `max` px at `size` and `weight` (400 regular … 700 bold), for one-line UI text.
+pub fn fit_line(text: &str, size: f32, weight: u16, max: f32) -> String {
+    fit(&mut fonts(), text, size, Weight(weight), 0.0, max).1
+}
+
 /// Fills each glyph's outline, placed by `place(glyph's pen x, its advance)`. Outlines are y-up; paths are y-down.
 fn draw_glyphs(pm: &mut Pixmap, fonts: &mut Fonts, glyphs: &[LayoutGlyph], spacing: f32, paint: &Paint, place: impl Fn(f32, f32) -> Transform) {
     for (i, g) in glyphs.iter().enumerate() {
