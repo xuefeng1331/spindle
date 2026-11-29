@@ -2,9 +2,9 @@
 use super::{App, Message, PocketScreen, geometry as g, label, record};
 use crate::audio::engine::Command;
 use crate::config::{Repeat, save};
-use crate::palette::{Colourway, SCREEN_TEXT};
-use iced::widget::{column, container, text, text_input};
-use iced::{Color, Element, Length, Padding, Task, font};
+use crate::palette::{Colourway, SCREEN_TEXT, SCREEN_TOP};
+use iced::widget::{Space, column, container, mouse_area, opaque, row, text, text_input};
+use iced::{Border, Color, Element, Length, Padding, Task, font, mouse};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -188,6 +188,21 @@ impl App {
         self.folders_changed()
     }
 
+    /// Answers the question over the music folders, which closes it: remove the folder, or keep it.
+    pub(super) fn answer_folder(&mut self, remove: bool) -> Task<Message> {
+        match self.removing.take() {
+            Some(r) if remove => self.remove_folder(r.folder),
+            _ => Task::none(),
+        }
+    }
+
+    /// Moves the question's choice to "Remove" or to "Keep".
+    pub(super) fn choose_folder(&mut self, remove: bool) {
+        if let Some(r) = &mut self.removing {
+            r.remove = remove;
+        }
+    }
+
     /// Takes a music folder out of the library; its files stay where they are.
     pub(super) fn remove_folder(&mut self, i: usize) -> Task<Message> {
         if i >= self.settings.music_folders.len() {
@@ -257,9 +272,54 @@ impl App {
     }
 }
 
-/// Selecting a music folder asks this first.
-pub fn remove_question(folder: &std::path::Path) -> String {
-    format!("Remove {} from the library?\nIts files stay where they are. Select removes it; Back keeps it.", tail(&super::home_relative(folder), 24))
+/// Selecting a music folder asks whether to remove it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removing {
+    /// Its place in the music folders.
+    pub folder: usize,
+    /// "Remove" is chosen rather than "Keep".
+    pub remove: bool,
+}
+
+/// The question over the music folders: remove `folder`, or keep it. `remove`: "Remove" is chosen.
+pub fn remove_view<'a>(folder: &std::path::Path, remove: bool, accent: Color) -> Element<'a, Message> {
+    let panel = g::screen();
+    let (w, h) = (panel.width - 16.0, panel.height - 16.0);
+    let semibold = iced::Font { family: font::Family::Name(super::FAMILY), weight: font::Weight::Semibold, ..iced::Font::DEFAULT };
+    let ink = |a: f32| Color { a, ..SCREEN_TEXT };
+    let button = |label: &'static str, on: bool, answer: bool| {
+        let face = container(text(label).size(12).font(semibold).color(if on { Color::WHITE } else { SCREEN_TEXT }))
+            .center_x(Length::Fill)
+            .center_y(Length::Fixed(24.0))
+            .style(move |_| container::Style {
+                background: on.then(|| accent.into()),
+                border: Border { radius: 4.0.into(), width: if on { 0.0 } else { 1.0 }, color: ink(0.3) },
+                ..Default::default()
+            });
+        mouse_area(face).on_press(Message::FolderAnswer(answer)).interaction(mouse::Interaction::Pointer)
+    };
+    let card = container(column![
+        text("Remove this folder?").size(12).font(semibold).color(SCREEN_TEXT),
+        text(tail(&super::home_relative(folder), 26)).size(10.5).color(ink(0.75)),
+        text("Its files stay where they are.").size(10.5).color(ink(0.6)),
+        Space::new().height(Length::Fixed(4.0)),
+        row![button("Remove", remove, true), button("Keep", !remove, false)].spacing(6),
+    ]
+    .spacing(3))
+    .padding(10)
+    .width(Length::Fixed(w - 16.0))
+    .style(move |_| container::Style {
+        background: Some(SCREEN_TOP.into()),
+        border: Border { radius: 6.0.into(), width: 1.0, color: ink(0.2) },
+        ..Default::default()
+    });
+    // the dimmed list around the card: a click there keeps the folder
+    let scrim = container(opaque(card))
+        .center_x(Length::Fixed(w))
+        .center_y(Length::Fixed(h))
+        .style(move |_| container::Style { background: Some(ink(0.35).into()), border: Border { radius: 5.0.into(), ..Border::default() }, ..Default::default() });
+    let scrim = mouse_area(scrim).on_press(Message::FolderAnswer(false));
+    container(scrim).padding(Padding { top: panel.y + 8.0, left: panel.x + 8.0, ..Padding::ZERO }).into()
 }
 
 /// Opens the desktop's folder chooser (xdg-desktop-portal).

@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn music_folders_are_added_once_and_removed_after_asking() {
-        use super::super::{Message, PocketScreen, keys::Action, settings::Row, update};
+        use super::super::{Message, PocketScreen, keys::Action, settings::{Removing, Row}, update, wheel::WheelButton};
         let (mut app, music) = app_with("folders", |_| ResumeState::default());
         let first = app.settings.music_folders[0].clone();
         let other = first.parent().unwrap().join("other");
@@ -547,12 +547,21 @@ mod tests {
         assert_eq!(app.screen, PocketScreen::MusicFolders);
         app.set_sel(1);
         let _ = app.act(Action::Select);
-        assert_eq!(app.settings.music_folders.len(), 2, "selecting a folder only asks");
+        assert_eq!(app.removing, Some(Removing { folder: 1, remove: false }), "selecting a folder only asks, Keep first");
+        let _ = app.act(Action::Select);
+        assert_eq!((app.settings.music_folders.len(), app.removing), (2, None), "Enter on Keep keeps it");
+        let _ = app.act(Action::Select);
         let _ = app.act(Action::Back);
-        assert_eq!((app.settings.music_folders.len(), app.screen), (2, PocketScreen::MusicFolders), "Back keeps it, and stays");
+        assert_eq!((app.settings.music_folders.len(), app.removing, app.screen), (2, None, PocketScreen::MusicFolders), "Back keeps it, and stays");
         let _ = app.act(Action::Select);
-        let _ = app.act(Action::Select);
-        assert_eq!(app.settings.music_folders, [first.clone()], "selecting again removes it");
+        let _ = update(&mut app, Message::Wheel(-1));
+        assert_eq!(app.removing.map(|r| r.remove), Some(true), "the wheel turns to Remove");
+        let _ = update(&mut app, Message::Wheel(1));
+        assert_eq!(app.removing.map(|r| r.remove), Some(false), "and back to Keep");
+        let _ = app.act(Action::SeekBack5);
+        assert_eq!(app.removing.map(|r| r.remove), Some(true), "← picks Remove");
+        let _ = app.press(WheelButton::Centre);
+        assert_eq!((app.settings.music_folders.clone(), app.removing), (vec![first.clone()], None), "the centre button answers");
 
         app.set_sel(2); // after "+ Add folder": type a path
         let _ = app.act(Action::Select);
@@ -560,6 +569,10 @@ mod tests {
         let _ = update(&mut app, Message::RootTyped(other.display().to_string()));
         let _ = update(&mut app, Message::RootSubmitted);
         assert_eq!((app.settings.music_folders.len(), app.root_input.as_ref()), (2, None), "a typed folder is added too");
+        app.set_sel(1);
+        let _ = app.act(Action::Select);
+        let _ = update(&mut app, Message::FolderAnswer(true));
+        assert_eq!(app.settings.music_folders, [first.clone()], "clicking Remove removes it");
         let _ = music;
     }
 

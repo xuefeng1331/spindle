@@ -235,10 +235,10 @@ impl App {
             PocketScreen::Settings => self.apply_setting(settings::ROWS[sel]),
             PocketScreen::MusicFolders => {
                 let n = self.settings.music_folders.len();
-                if let Some(i) = self.removing.take() {
-                    self.remove_folder(i)
+                if let Some(r) = self.removing {
+                    self.answer_folder(r.remove)
                 } else if sel < n {
-                    self.removing = Some(sel);
+                    self.removing = Some(settings::Removing { folder: sel, remove: false });
                     Task::none()
                 } else if sel == n {
                     settings::pick_folder()
@@ -338,9 +338,6 @@ impl App {
             PocketScreen::MusicFolders if self.root_input.is_some() => self.root_view(),
             PocketScreen::MusicFolders => {
                 let folders = &self.settings.music_folders;
-                if let Some(f) = self.removing.and_then(|i| folders.get(i)) {
-                    return list(0, |_| new_row(), cursor, accent, settings::remove_question(f));
-                }
                 let row = |i: usize| match folders.get(i) {
                     Some(f) => Row {
                         text: settings::tail(&super::home_relative(f), 24),
@@ -350,7 +347,11 @@ impl App {
                     None if i == folders.len() => Row { text: "+ Add folder".into(), value: String::new(), strong: false },
                     None => Row { text: "+ Type a path".into(), value: String::new(), strong: false },
                 };
-                list(folders.len() + 2, row, cursor, accent, String::new())
+                let rows = list(folders.len() + 2, row, cursor, accent, String::new());
+                match self.removing.and_then(|r| Some((folders.get(r.folder)?, r.remove))) {
+                    Some((f, remove)) => iced::widget::stack![rows, settings::remove_view(f, remove, accent)].into(),
+                    None => rows,
+                }
             }
             PocketScreen::NowPlaying => Space::new().into(),
         }

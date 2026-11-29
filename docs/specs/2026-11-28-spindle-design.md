@@ -184,7 +184,7 @@ Every action works without a mouse.
 - A file that fails to open is skipped and shown as unplayable.
 
 **Library.**
-- The music folders start as `~/Music`. Settings › Music folders lists them with their song counts; "+ Add folder" opens the desktop's folder chooser, "+ Type a path" takes a typed one, and selecting a folder asks before removing it (its files stay). Every folder that directly contains audio, from all of them, is listed flat in one list by its own name, as in the mockup; two of the same name each add their parent's: "kpop · Downloads". A song under two music folders shows once. (Changed 2026-11-29: there was one music root.)
+- The music folders start as `~/Music`. Settings › Music folders lists them with their song counts; "+ Add folder" opens the desktop's folder chooser, "+ Type a path" takes a typed one, and selecting a folder opens a card over the list asking "Remove" or "Keep" (Keep highlighted first; the wheel, ↑/↓/←/→ and Enter, or a click answer it; ≡, Esc or a click beside the card keeps it; its files stay). Every folder that directly contains audio, from all of them, is listed flat in one list by its own name, as in the mockup; two of the same name each add their parent's: "kpop · Downloads". A song under two music folders shows once. (Changed 2026-11-29: there was one music root.)
 - Formats: everything symphonia decodes (MP3, FLAC, OGG Vorbis, M4A AAC/ALAC, WAV).
 - Index cache at `~/.cache/spindle/library.json`, keyed by path, mtime and size. It is shown immediately at start, then refreshed in the background.
 

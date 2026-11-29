@@ -64,7 +64,7 @@ Grab the record and turn it to scrub. The click wheel scrolls with the mouse whe
 | Shift+Delete | Delete the playlist (asks first) |
 | F2 | Rename the playlist |
 
-Settings (on the pocket menu): colourway, music folders (add with the folder chooser or a typed path; select one to remove it), repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.
+Settings (on the pocket menu): colourway, music folders (add with the folder chooser or a typed path; select one to remove it: a card asks Remove or Keep, by wheel, keys or mouse), repeat, shuffle, vinyl audio, crackle, click sounds, loudness leveling, visualizer, online lyrics, and rescan the library.
 
 ## Where the files live
 
