@@ -17,7 +17,7 @@ pub mod wheel;
 use crate::audio::engine::{Command, Engine, EngineEvent, Snapshot};
 use crate::config::{Paths, Repeat, ResumeState, Settings, load};
 use crate::hypr;
-use crate::mpris::{MprisCmd, MprisHandle};
+use crate::mpris::{MprisCmd, MprisHandle, PositionReport};
 use crate::library::{Library, cache};
 use crate::queue::Queue;
 use iced::futures::channel::mpsc;
@@ -96,6 +96,8 @@ pub struct App {
     mpris_rx: crossbeam_channel::Receiver<MprisCmd>,
     mpris_playing: Option<bool>,
     mpris_order: Option<(bool, Repeat)>,
+    /// The position last told, and when.
+    mpris_pos: Option<f64>,
     /// Ticks while anything moves: a window on another workspace gets no frames, and the media player still needs
     /// to hear about pauses and positions.
     ticks: crossbeam_channel::Receiver<Instant>,
@@ -289,6 +291,7 @@ fn new_app(
         mpris_rx,
         mpris_playing: None,
         mpris_order: None,
+        mpris_pos: None,
         ticks: crossbeam_channel::tick(Duration::from_millis(200)),
         mpris_pos_at: Instant::now(),
         track_serial: 0,
@@ -485,15 +488,22 @@ impl App {
             m.set_order(order.0, order.1);
         }
         let playing = self.playing();
-        let now = Instant::now();
         if self.mpris_playing != Some(playing) {
             self.mpris_playing = Some(playing);
             m.set_playing(playing);
-        } else if !playing || now - self.mpris_pos_at < Duration::from_secs(1) {
-            return;
         }
-        self.mpris_pos_at = now;
-        m.set_position(self.pos_secs());
+        let now = Instant::now();
+        let told = self.mpris_pos.map(|p| (p, (now - self.mpris_pos_at).as_secs_f64()));
+        let report = crate::mpris::position_report(playing, self.pos_secs(), told);
+        match report {
+            Some(PositionReport::Jump(p)) => m.seeked(p),
+            Some(PositionReport::Steady(p)) => m.set_position(p),
+            None => return,
+        }
+        if let Some(PositionReport::Jump(p) | PositionReport::Steady(p)) = report {
+            self.mpris_pos = Some(p);
+            self.mpris_pos_at = now;
+        }
     }
 
     fn on_mpris(&mut self, cmd: MprisCmd) -> Task<Message> {

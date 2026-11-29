@@ -266,9 +266,6 @@ impl App {
         let end = self.length_secs();
         let to = if end > 0.0 { secs.clamp(0.0, end) } else { secs.max(0.0) };
         self.send(Command::Seek(to));
-        if let Some(m) = &self.mpris {
-            m.seeked(to);
-        }
         self.busy();
         Task::none()
     }

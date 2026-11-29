@@ -74,6 +74,30 @@ impl MprisHandle {
     }
 }
 
+/// What to tell listeners about the position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PositionReport {
+    /// A change they can't predict (a seek, a scrub, a new song, a move while paused): the Seeked signal.
+    Jump(f64),
+    /// Playing on as expected: the property only, once a second.
+    Steady(f64),
+}
+
+/// `last` is the position last told and how many seconds ago.
+pub fn position_report(playing: bool, pos: f64, last: Option<(f64, f64)>) -> Option<PositionReport> {
+    let Some((told, ago)) = last else { return Some(PositionReport::Jump(pos)) };
+    // listeners carry the position on by themselves while playing; the record's spin-up and spin-down stay well
+    // inside half a second of that
+    let (expected, slack) = if playing { (told + ago, 0.5) } else { (told, 0.05) };
+    if (pos - expected).abs() > slack {
+        Some(PositionReport::Jump(pos))
+    } else if playing && ago >= 1.0 {
+        Some(PositionReport::Steady(pos))
+    } else {
+        None
+    }
+}
+
 fn loop_status(r: Repeat) -> LoopStatus {
     match r {
         Repeat::Off => LoopStatus::None,
@@ -188,6 +212,19 @@ mod tests {
     use super::*;
     use std::process::Command;
     use std::time::Duration;
+
+    #[test]
+    fn position_reports_jumps_and_a_steady_beat() {
+        use PositionReport::*;
+        assert_eq!(position_report(false, 0.0, None), Some(Jump(0.0)), "first time: tell it");
+        assert_eq!(position_report(false, 0.0, Some((85.0, 3.0))), Some(Jump(0.0)), "paused, new song or ⏮: a jump");
+        assert_eq!(position_report(false, 86.2, Some((85.0, 3.0))), Some(Jump(86.2)), "paused, the record turned by hand");
+        assert_eq!(position_report(false, 85.0, Some((85.0, 30.0))), None, "paused and still: nothing");
+        assert_eq!(position_report(true, 10.3, Some((10.0, 0.3))), None, "playing on: wait for the beat");
+        assert_eq!(position_report(true, 11.0, Some((10.0, 1.0))), Some(Steady(11.0)), "once a second");
+        assert_eq!(position_report(true, 40.0, Some((10.0, 0.3))), Some(Jump(40.0)), "a scrub or seek while playing");
+        assert_eq!(position_report(true, 0.1, Some((233.0, 0.2))), Some(Jump(0.1)), "the next song started");
+    }
 
     /// The tests share one bus name, so they take turns.
     static BUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
